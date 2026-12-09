@@ -1,0 +1,545 @@
+"""在本机持续采集币安 U 本位数据并提供只读缓存接口。"""
+
+import argparse
+import hashlib
+import json
+import os
+import random
+import re
+import sys
+import threading
+import time
+from decimal import Decimal
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import websocket
+
+from binance_client import BinanceClient, BinanceError, configure_credentials, epoch_ms, load_credentials
+from cache import Cache, dumps, order_row, record_key, stream_rows
+from history import History, KINDS, PERIODS, TRADE_SETTLE_MS, history_start
+from market import MarkPrices
+from updates import Updates
+
+
+HOST = '127.0.0.1'
+PORT = 8766
+ACCOUNT_INTERVAL = 10
+ORDERS_INTERVAL = 120
+ASSET_INTERVAL = 15
+SETTINGS_INTERVAL = 300
+SYMBOL_PATTERN = re.compile(r'[A-Z0-9_]{1,30}')
+
+
+class Gateway:
+    def __init__(self, client, cache):
+        self.client = client
+        self.cache = cache
+        self.stop = threading.Event()
+        self.wake_account = threading.Event()
+        self.wake_orders = threading.Event()
+        self.wake_inputs = threading.Event()
+        self.updates = Updates(self.stop)
+        self.market = MarkPrices(client, self.stop, self.updates.publish)
+        self.order_sync_lock = threading.Lock()
+        self.last_order_sync = (0, 0)
+        self.history = History(client, cache, self.stop, self.updates.publish)
+        self.lock = threading.Lock()
+        self.account_sample = threading.Condition(self.lock)
+        self.account_checked = 0
+        self.errors = {}
+        self.stream = {'state': 'connecting', 'connectedAt': None, 'lastEventAt': None, 'error': None}
+        self.stream_generation = 0
+        self.orders_generation = -1
+        self.account_revision = 0
+        self.account_calibrated = -1
+        self.account_generation = -1
+        self.config_revision = 0
+        self.config_calibrated = -1
+        self.last_order_event = 0
+        self.last_trade_time = 0
+        self.threads = []
+
+    def start(self):
+        positions = self.cache.snapshot('positions')
+        if positions:
+            self.market.track(row['symbol'] for row in positions['data'])
+            self.history.remember_trade_symbols(dict.fromkeys(
+                (row['symbol'] for row in positions['data']), positions['asOf']))
+        self.history.request('trades', None, PERIODS['3month'])
+        for task in (self._read_stream, self._poll_account, self._poll_orders, self._poll_inputs,
+                     self.market.run, self.history.run):
+            thread = threading.Thread(target=task, name=task.__name__, daemon=True)
+            thread.start()
+            self.threads.append(thread)
+
+    def close(self):
+        self.stop.set()
+        self.wake_account.set()
+        self.wake_orders.set()
+        self.wake_inputs.set()
+        self.market.changed.set()
+        with self.account_sample:
+            self.account_sample.notify_all()
+        self.history.wake()
+        self.updates.wake()
+        for thread in self.threads:
+            thread.join()
+        self.cache.close()
+
+    def _capture(self, name, fetch):
+        delay = 0
+        error = None
+        try:
+            fetch()
+        except BinanceError as failure:
+            error, delay = str(failure), failure.retry_after
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            error = '币安返回的字段不完整。'
+        with self.lock:
+            self.errors[name] = error
+        return delay
+
+    def _wait_poll(self, wake, started, interval, backoff):
+        if self.stop.wait(backoff):
+            return
+        wake.wait(max(0, started + interval - time.monotonic()))
+        # 合并短时间内到达的账户事件。
+        self.stop.wait(max(0, started + 1 - time.monotonic()))
+
+    def _poll_account(self):
+        while not self.stop.is_set():
+            started = time.monotonic()
+            self.wake_account.clear()
+            backoff = self._capture('account', self._refresh_account)
+            with self.account_sample:
+                self.account_checked = started
+                self.account_sample.notify_all()
+            self.updates.publish('account')
+            self._wait_poll(self.wake_account, started, 4 if self.errors['account'] else ACCOUNT_INTERVAL, backoff)
+
+    def _refresh_account(self):
+        with self.lock:
+            revision, generation = self.account_revision, self.stream_generation
+        risk = self.client.get('/fapi/v3/positionRisk')
+        data = self.client.get('/fapi/v3/account')
+        for name in ('totalMarginBalance', 'totalMaintMargin', 'totalUnrealizedProfit'):
+            if not Decimal(data[name]).is_finite():
+                raise ValueError(name)
+        if not isinstance(risk, list) or not isinstance(data['assets'], list) or not isinstance(data['positions'], list):
+            raise ValueError('account')
+        rows = [row for row in risk if Decimal(row['positionAmt'])]
+
+        def amounts(positions):
+            return {(row['symbol'], row['positionSide']): Decimal(row['positionAmt'])
+                    for row in positions if Decimal(row['positionAmt'])}
+
+        if amounts(rows) != amounts(data['positions']):
+            self.wake_account.set()
+            raise BinanceError('持仓正在变化，等待下一次账户校准。')
+        with self.cache.lock:
+            self.cache.save_account(epoch_ms(), data, rows)
+            with self.lock:
+                self.account_calibrated, self.account_generation = revision, generation
+        self.market.track(row['symbol'] for row in rows)
+        self.history.remember_trade_symbols(dict.fromkeys((row['symbol'] for row in rows), self.client.exchange_ms()))
+
+    def _poll_inputs(self):
+        settings_due = 0
+        while not self.stop.is_set():
+            started = time.monotonic()
+            forced = self.wake_inputs.is_set()
+            self.wake_inputs.clear()
+            backoff = 0
+            if forced or started >= settings_due:
+                backoff = self._capture('margin-settings', self._refresh_settings)
+                self.updates.publish('account')
+                if not backoff and not self.stop.is_set():
+                    backoff = self._capture('risk-tiers', self._refresh_tiers)
+                retry = self.errors.get('margin-settings') or self.errors.get('risk-tiers')
+                settings_due = time.monotonic() + max(backoff, ASSET_INTERVAL if retry else SETTINGS_INTERVAL)
+            if not backoff and not self.stop.is_set():
+                backoff = self._capture('asset-index', self._refresh_asset_index)
+            self.updates.publish('account')
+            self._wait_poll(self.wake_inputs, started, ASSET_INTERVAL, backoff)
+
+    def _refresh_settings(self):
+        with self.lock:
+            revision = self.config_revision
+        mode = self.client.get('/fapi/v1/multiAssetsMargin')['multiAssetsMargin']
+        if not isinstance(mode, bool):
+            raise ValueError('multiAssetsMargin')
+        config = {row['symbol']: row['marginType'] for row in self.client.get('/fapi/v1/symbolConfig')}
+        with self.cache.lock:
+            self.cache.save_snapshot('margin-settings', epoch_ms(), {'multiAssets': mode, 'marginTypes': config})
+            with self.lock:
+                self.config_calibrated = revision
+
+    def _refresh_tiers(self):
+        tiers = {row['symbol']: row['brackets'] for row in self.client.get('/fapi/v1/leverageBracket')}
+        self.cache.save_snapshot('risk-tiers', epoch_ms(), tiers)
+
+    def _refresh_asset_index(self):
+        rates = {row['symbol']: row for row in self.client.asset_index()}
+        self.cache.save_snapshot('asset-index', epoch_ms(), rates)
+
+    def _poll_orders(self):
+        while not self.stop.is_set():
+            started = time.monotonic()
+            self.wake_orders.clear()
+            backoff = self._sync_orders()
+            with self.lock:
+                healthy = self.stream['state'] == 'connected' and not self.errors['open-orders']
+            interval = ORDERS_INTERVAL if healthy else 15
+            self._wait_poll(self.wake_orders, started, interval, backoff)
+
+    def _sync_orders(self):
+        requested = time.perf_counter_ns()
+        with self.order_sync_lock:
+            completed, backoff = self.last_order_sync
+            if completed < requested:
+                backoff = self._capture('open-orders', self._refresh_orders)
+                self.last_order_sync = time.perf_counter_ns(), backoff
+                self.updates.publish('orders')
+            return backoff
+
+    def _refresh_orders(self):
+        with self.lock:
+            generation = self.stream_generation
+        self.cache.begin_order_sync()
+        try:
+            rows = []
+            for kind, endpoint in (('ordinary', '/fapi/v1/openOrders'), ('conditional', '/fapi/v1/openAlgoOrders')):
+                data = self.client.get(endpoint)
+                if not isinstance(data, list):
+                    raise ValueError('orders')
+                rows.extend(order_row(kind, row) for row in data)
+            self.cache.finish_order_sync(rows, epoch_ms())
+        except Exception:
+            self.cache.finish_order_sync()
+            raise
+        self.history.remember_trade_symbols(dict.fromkeys((row['symbol'] for row in rows), self.client.exchange_ms()))
+        with self.lock:
+            self.orders_generation = generation
+
+    def _read_stream(self):
+        attempts = 0
+        while not self.stop.is_set():
+            socket = None
+            retry_after = 0
+            started = time.monotonic()
+            try:
+                listen_key = self.client.start_stream()
+                socket = self.client.connect_stream(listen_key)
+                socket.settimeout(4)
+                with self.lock:
+                    self.stream_generation += 1
+                    self.config_revision += 1
+                    self.stream.update(state='connected', connectedAt=epoch_ms(), error=None)
+                self.wake_orders.set()
+                self.wake_account.set()
+                self.wake_inputs.set()
+                self.history.stream_changed(True)
+                self.updates.publish('account', 'orders', 'trades')
+                self._receive(socket)
+                message = '正在重新建立币安数据流。'
+            except BinanceError as error:
+                message, retry_after = str(error), error.retry_after
+            except websocket.WebSocketBadStatusException as error:
+                message = f'币安 WebSocket 握手失败（HTTP {error.status_code}）。'
+            except (websocket.WebSocketException, OSError):
+                message = '币安 WebSocket 连接中断。'
+            except (ValueError, TypeError, KeyError, ArithmeticError):
+                message = '币安 WebSocket 事件字段不完整，正在重新同步。'
+            finally:
+                if socket is not None:
+                    try:
+                        socket.close(timeout=1)
+                    except (websocket.WebSocketException, OSError):
+                        pass
+            with self.lock:
+                disconnected = self.stream['state'] == 'connected'
+                self.stream.update(state='reconnecting', error=message)
+            if disconnected:
+                self.wake_orders.set()
+                self.history.stream_changed(False)
+            self.updates.publish('account', 'orders', 'trades')
+            attempts = 0 if time.monotonic() - started >= 60 else min(attempts + 1, 6)
+            if self.stop.wait(max(retry_after, min(60, 2 ** attempts) + random.random())):
+                break
+
+    def _receive(self, socket):
+        connected = time.monotonic()
+        renew_at = connected + 30 * 60
+        reconnect_at = connected + 23 * 3600 + 50 * 60
+        ping_at = connected
+        pong_deadline = None
+        while not self.stop.is_set():
+            now = time.monotonic()
+            if now >= reconnect_at:
+                return
+            if now >= renew_at:
+                self.client.renew_stream()
+                renew_at = time.monotonic() + 30 * 60
+            if pong_deadline is not None and now >= pong_deadline:
+                raise BinanceError('币安 WebSocket 心跳超时。')
+            if pong_deadline is None and now >= ping_at:
+                socket.ping(b'gateway')
+                pong_deadline = now + 15
+
+            try:
+                opcode, payload = socket.recv_data(control_frame=True)
+            except websocket.WebSocketTimeoutException:
+                continue
+            if opcode == websocket.ABNF.OPCODE_PONG and payload == b'gateway':
+                pong_deadline, ping_at = None, time.monotonic() + 30
+            if opcode == websocket.ABNF.OPCODE_CLOSE:
+                raise BinanceError('币安关闭了用户数据流。')
+            if opcode != websocket.ABNF.OPCODE_TEXT:
+                continue
+            event = json.loads(payload)
+            event_type = event.get('e')
+            if event_type == 'listenKeyExpired':
+                raise BinanceError('币安 listenKey 已过期。')
+            self._handle_event(event, event_type)
+            with self.lock:
+                self.stream['lastEventAt'] = epoch_ms()
+
+    def _handle_event(self, event, event_type):
+        if event_type in ('ACCOUNT_UPDATE', 'ACCOUNT_CONFIG_UPDATE', 'MARGIN_CALL'):
+            with self.lock:
+                self.account_revision += 1
+                if event_type == 'ACCOUNT_CONFIG_UPDATE':
+                    self.config_revision += 1
+                    self.wake_inputs.set()
+            self.wake_account.set()
+            self.updates.publish('account')
+        elif event_type in ('ORDER_TRADE_UPDATE', 'ALGO_UPDATE'):
+            order, trade = stream_rows(event)
+            self.cache.apply_event(order, trade)
+            self.history.remember_trade_symbols({order['symbol']: order['updateTime']})
+            with self.lock:
+                self.last_order_event = epoch_ms()
+                if trade is not None:
+                    self.last_trade_time = max(self.last_trade_time, trade['time'])
+                    self.account_revision += 1
+            if trade is not None:
+                self.wake_account.set()
+                self.updates.publish('orders', 'trades', 'account')
+            else:
+                self.updates.publish('orders')
+
+    def _freshness(self, name, stamp, interval):
+        with self.lock:
+            error = self.errors.get('account' if name == 'positions' else name)
+            stream_stale = name == 'open-orders' and (
+                self.stream['state'] != 'connected' or self.stream_generation != self.orders_generation)
+        stale = stamp is None or bool(error) or stream_stale or epoch_ms() - stamp > (interval * 2 + 5) * 1000
+        return {'asOf': stamp, 'stale': stale, 'error': error}
+
+    def read_snapshot(self, name):
+        snapshot = self.cache.snapshot(name)
+        meta = self._freshness(name, snapshot['asOf'] if snapshot else None, ACCOUNT_INTERVAL)
+        return (200, {**snapshot, **meta}) if snapshot else (503, meta)
+
+    def read_live(self, force=False, *, wait=False):
+        refreshed = True
+        if force:
+            asked = time.monotonic()
+            self.wake_account.set()
+            if wait:
+                with self.account_sample:
+                    refreshed = self.account_sample.wait_for(
+                        lambda: self.stop.is_set() or self.account_checked >= asked, timeout=4)
+        names = ('account', 'positions', 'margin-settings', 'risk-tiers', 'asset-index')
+        with self.cache.lock:
+            account, positions, settings, tiers, rates = (self.cache.snapshot(name) for name in names)
+            stamp = account['asOf'] if account else None
+            meta = self._freshness('account', stamp, ACCOUNT_INTERVAL)
+            if account is None or positions is None or settings is None:
+                return 503, {**meta, 'error': meta['error'] or '网关正在读取账户和保证金配置。'}
+            with self.lock:
+                private_ok = self.stream['state'] == 'connected'
+                awaiting = (self.account_revision != self.account_calibrated or
+                            self.account_generation != self.stream_generation)
+                settings_pending = self.config_revision != self.config_calibrated
+                settings_ok = not settings_pending and not self.errors.get('margin-settings')
+                inputs_ok = not (self.errors.get('risk-tiers') or self.errors.get('asset-index'))
+        now = epoch_ms()
+        symbols = {row['symbol'] for row in positions['data']}
+        assets = {row['marginAsset'] + 'USD' for row in positions['data'] if row.get('marginAsset')}
+        config = settings['data']
+        reference = {
+            'tiers': {symbol: tiers['data'][symbol] for symbol in symbols if tiers and symbol in tiers['data']},
+            'rates': {asset: rates['data'][asset] for asset in assets if rates and asset in rates['data']},
+        }
+        reference_fresh = (tiers is not None and rates is not None and inputs_ok and
+                           now - rates['asOf'] <= 45_000 and now - tiers['asOf'] <= 2 * SETTINGS_INTERVAL * 1000)
+        market_ready = bool(private_ok and not awaiting and settings_ok and not meta['stale'] and reference_fresh)
+        market_until = None
+        if market_ready:
+            market_until = min(stamp + (2 * ACCOUNT_INTERVAL + 5) * 1000, rates['asOf'] + 45_000,
+                               tiers['asOf'] + 2 * SETTINGS_INTERVAL * 1000)
+        reconciling = not refreshed or (private_ok and (awaiting or settings_pending))
+        return 200, {**meta, 'account': account['data'], 'positions': positions['data'],
+                     'multiAssets': config['multiAssets'], 'marginTypes': {s: config['marginTypes'].get(s) for s in symbols},
+                     'reference': reference, 'marketReady': market_ready, 'marketUntil': market_until,
+                     'reconciling': reconciling, 'privateConnected': private_ok}
+
+    def read_updates(self, cursor):
+        payload = self.updates.read(cursor)
+        if 'account' in payload['changed']:
+            status, data = self.read_live()
+            payload['live'] = {'status': status, 'data': data}
+        if 'market' in payload['changed']:
+            payload['quotes'] = self.market.read()
+        return 200, payload
+
+    def read_open_orders(self, symbol, force=False):
+        if force:
+            self._sync_orders()
+        stamp, rows = self.cache.read_open_orders(symbol)
+        meta = self._freshness('open-orders', stamp, ORDERS_INTERVAL)
+        with self.lock:
+            last_event = self.last_order_event
+        if stamp is not None and last_event > stamp:
+            meta['asOf'] = last_event
+        return (200 if stamp is not None else 503), {**meta, 'data': rows}
+
+    def read_history(self, group, symbol, period, force=False):
+        days = PERIODS[period]
+        job = {'state': 'cached', 'error': None}
+        if symbol is not None:
+            job = self.history.request(group, symbol, days, force=force)
+        end = self.client.exchange_ms()
+        settled_end = end - TRADE_SETTLE_MS
+        if group == 'trades':
+            with self.lock:
+                end = max(end, self.last_trade_time)
+        start = history_start(end, days)
+        kinds = KINDS[group]
+        payload = {'symbol': symbol, 'period': period, 'from': start, 'to': end}
+        with self.cache.lock:
+            rows = self.cache.read_records(kinds, symbol, start, end)
+            if group == 'trades':
+                trade_symbols = self.cache.trade_counts(start, end)
+                payload['symbols'] = trade_symbols
+                if symbol is None:
+                    known = self.history.known_trade_symbols(start)
+                    symbols = sorted({row['symbol'] for row in trade_symbols} | known)
+                    job = self.history.request_trade_symbols(symbols, days, force=force)
+                    ranges = self.cache.shared_ranges('trade', symbols, start, settled_end)
+                else:
+                    ranges = self.cache.ranges('trade', symbol, start, settled_end)
+                coverage = {'trade': ranges}
+            else:
+                coverage = ({kind: self.cache.ranges(kind, symbol, start, end) for kind in kinds}
+                            if symbol is not None else {})
+                current = self.cache.open_orders
+                rows = [{**row, 'current': record_key(row) in current} for row in rows]
+        if group == 'trades':
+            with self.lock:
+                payload['streamConnected'] = self.stream['state'] == 'connected'
+                payload['streamError'] = self.stream['error']
+        return 200, {**payload, 'history': {**job, 'coveredRanges': coverage}, 'data': rows}
+
+    def health(self):
+        snapshots = {}
+        for name, interval in (('account', ACCOUNT_INTERVAL), ('positions', ACCOUNT_INTERVAL),
+                               ('open-orders', ORDERS_INTERVAL)):
+            snapshot = self.cache.snapshot(name)
+            snapshots[name] = self._freshness(name, snapshot['asOf'] if snapshot else None, interval)
+        with self.lock:
+            stream = self.stream.copy()
+        return 200, {'service': 'binance-um-gateway', 'ready': all(not item['stale'] for item in snapshots.values()),
+                     'stream': stream, 'snapshots': snapshots,
+                     'market': {name: row['asOf'] for name, row in self.market.read().items()}}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self, status, payload):
+        body = dumps(payload).encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+
+    def do_GET(self):
+        host = f'{HOST}:{self.server.server_port}'
+        if (self.headers.get('Host') != host or
+                self.headers.get('Origin') not in (None, 'http://' + host) or
+                self.headers.get('Sec-Fetch-Site') not in (None, 'none', 'same-origin')):
+            return self.reply(403, {'error': '仅接受本机客户端请求。'})
+        url = urlsplit(self.path)
+        gateway = self.server.gateway
+        if url.path in ('/', '/health'):
+            return self.reply(*gateway.health())
+        if url.path in ('/v1/account', '/v1/positions'):
+            return self.reply(*gateway.read_snapshot(url.path.rsplit('/', 1)[1]))
+        query = parse_qs(url.query, keep_blank_values=True)
+        symbol = query.get('symbol', [None])[0]
+        if symbol is not None and not SYMBOL_PATTERN.fullmatch(symbol):
+            return self.reply(400, {'error': 'symbol 必须是有效的合约代码。'})
+        force = query.get('refresh', ['0'])[0] == '1'
+        if url.path == '/v1/live':
+            return self.reply(*gateway.read_live(force, wait=query.get('wait') == ['1']))
+        if url.path == '/v1/updates':
+            return self.reply(*gateway.read_updates(query.get('cursor', [''])[0]))
+        if url.path == '/v1/open-orders':
+            return self.reply(*gateway.read_open_orders(symbol, force))
+        if url.path in ('/v1/orders', '/v1/trades'):
+            period = query.get('period', ['3month'])[0]
+            if period not in PERIODS:
+                return self.reply(400, {'error': 'period 可选 7day、1month、3month。'})
+            return self.reply(*gateway.read_history(url.path.rsplit('/', 1)[1], symbol, period, force))
+        return self.reply(404, {'error': '接口不存在。'})
+
+    def log_message(self, *_):
+        pass
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--port', default=PORT, type=int)
+    parser.add_argument('--cache-dir', type=Path, default=Path(__file__).with_name('data'))
+    parser.add_argument('--configure', action='store_true', help='保存只读 API 凭据到 Windows 凭据管理器')
+    args = parser.parse_args()
+    try:
+        if args.configure:
+            configure_credentials()
+            print('网关凭据已保存。')
+            return 0
+        key, secret = load_credentials()
+        args.cache_dir.mkdir(parents=True, exist_ok=True)
+        proxy_file = args.cache_dir / 'ws-proxy.txt'
+        ws_proxy = os.getenv('BINANCE_WSS_PROXY')
+        if ws_proxy is None and proxy_file.is_file():
+            ws_proxy = proxy_file.read_text(encoding='utf-8').strip() or None
+        fingerprint = hashlib.sha256(key.encode('ascii')).hexdigest()[:24]
+        with ThreadingHTTPServer((HOST, args.port), Handler) as server:
+            cache = Cache(args.cache_dir / f'cache-{fingerprint}.sqlite3')
+            gateway = server.gateway = Gateway(BinanceClient(key, secret, ws_proxy=ws_proxy), cache)
+            print(f'币安 U 本位网关 http://{HOST}:{server.server_port}/health', flush=True)
+            try:
+                gateway.start()
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+            finally:
+                gateway.close()
+    except (BinanceError, OSError) as error:
+        print(f'网关启动失败。{error}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

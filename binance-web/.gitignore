@@ -1,0 +1,4 @@
+__pycache__/
+*.py[cod]
+.env
+binance_um_snapshot.json
