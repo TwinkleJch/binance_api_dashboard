@@ -35,6 +35,8 @@ python .\binance-web\binance_um_live.py
 
 ## 验证
 
+推送到 `main` 或者向 `main` 发起拉取请求时，GitHub Actions 会在 Windows 和 Ubuntu 上使用 Python 3.10、3.14 运行网关测试，并检查 Python 和页面 JavaScript 的语法。也可以在 Actions 页面手动运行。测试使用模拟币安客户端和内存 SQLite。 [CI 运行记录](https://github.com/TwinkleJch/binance_api_dashboard/actions/workflows/ci.yml)
+
 从项目根目录运行网关测试。
 
 ~~~powershell
