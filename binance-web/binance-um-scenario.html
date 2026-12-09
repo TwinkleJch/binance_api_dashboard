@@ -940,7 +940,10 @@ function displayNumber(value, formatter = priceFormat) {
   return Number.isFinite(parsed) ? formatter.format(parsed) : String(value);
 }
 function displayTime(value) {
-  return value && value !== '—' ? String(value).replace('T', ' ').replace('+08:00', '') : '—';
+  if (!value || value === '—') return '—';
+  const stamp = new Date(value);
+  if (Number.isFinite(stamp.getTime())) return beijing.format(stamp);
+  return String(value);
 }
 function sideLabel(side) { return side === 'BUY' ? '买入' : side === 'SELL' ? '卖出' : side || '—'; }
 function sideClass(side) { return side === 'BUY' ? 'buy' : side === 'SELL' ? 'sell' : ''; }
