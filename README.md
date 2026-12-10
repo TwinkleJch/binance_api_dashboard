@@ -21,10 +21,11 @@ API 凭据只由本机 Python 进程从 Windows 凭据管理器或环境变量�
 python -m pip install -r .\binance-gateway\requirements.txt
 ~~~
 
-1. 打开 [start_gateway.bat](binance-gateway/start_gateway.bat)。在[网关健康检查](http://127.0.0.1:8766/health)中确认 ready 为 true。
-2. 打开 [start_dashboard.bat](binance-web/start_dashboard.bat)，然后访问[实时看板](http://127.0.0.1:8765/live)。
+在 Windows 上双击项目根目录的 [start_all.bat](start_all.bat)。它先启动网关，再启动 Web 看板。两个本地接口都可访问后，默认浏览器会打开[实时看板](http://127.0.0.1:8765/live)。网关连接币安并同步数据的状态可以在[网关健康检查](http://127.0.0.1:8766/health)查看。
 
-也可以从根目录在两个终端中依次运行以下命令。
+再次双击会复用已响应的服务。要全部停止，在网关和看板各自的命令行窗口按 `Ctrl+C`。
+
+也可以分别运行 [start_gateway.bat](binance-gateway/start_gateway.bat) 和 [start_dashboard.bat](binance-web/start_dashboard.bat)，或从根目录在两个终端中依次运行以下命令。
 
 ~~~powershell
 python .\binance-gateway\gateway.py
