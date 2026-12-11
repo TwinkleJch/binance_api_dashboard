@@ -6,6 +6,8 @@ import threading
 from contextlib import closing
 from decimal import Decimal
 
+from trade_reports import CommissionTotals, DecimalSum, read_trade_page, read_trade_statistics
+
 
 ORDER_GROUPS = ('ordinary', 'conditional')
 OPEN_STATUSES = {'NEW', 'PARTIALLY_FILLED', 'TRIGGERING', 'EXECUTING'}
@@ -95,10 +97,36 @@ def apply_order(orders, row):
         orders.pop(key, None)
 
 
+def intersect_ranges(left, right):
+    overlap = []
+    i = j = 0
+    while i < len(left) and j < len(right):
+        first = max(left[i][0], right[j][0])
+        last = min(left[i][1], right[j][1])
+        if first <= last:
+            overlap.append((first, last))
+        if left[i][1] < right[j][1]:
+            i += 1
+        else:
+            j += 1
+    return overlap
+
+
+def missing_ranges(covered, start, end):
+    for first, last in covered:
+        if first > start:
+            yield start, first - 1
+        start = last + 1
+    if start <= end:
+        yield start, end
+
+
 class Cache:
     def __init__(self, path):
         self.lock = threading.RLock()
         self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db.create_aggregate('decimal_sum', 1, DecimalSum)
+        self.db.create_aggregate('commission_totals', 2, CommissionTotals)
         self.db.execute('PRAGMA journal_mode=WAL')
         self.db.executescript('''
             CREATE TABLE IF NOT EXISTS snapshots (
@@ -242,30 +270,10 @@ class Cache:
             return []
         shared = coverage[symbols[0]]
         for symbol in symbols[1:]:
-            ranges = coverage[symbol]
-            overlap = []
-            left = right = 0
-            while left < len(shared) and right < len(ranges):
-                first = max(shared[left][0], ranges[right][0])
-                last = min(shared[left][1], ranges[right][1])
-                if first <= last:
-                    overlap.append((first, last))
-                if shared[left][1] < ranges[right][1]:
-                    left += 1
-                else:
-                    right += 1
-            shared = overlap
+            shared = intersect_ranges(shared, coverage[symbol])
             if not shared:
                 break
         return shared
-
-    def missing(self, kind, symbol, start, end):
-        for first, last in self.ranges(kind, symbol, start, end):
-            if first > start:
-                yield start, first - 1
-            start = last + 1
-        if start <= end:
-            yield start, end
 
     def save_history(self, kind, symbol, rows, start, end, *, covered):
         with self.lock, self.db:
@@ -284,12 +292,20 @@ class Cache:
                     start, end = min(start, bounds[0]), max(end, bounds[1])
                 self.db.execute('INSERT INTO coverage VALUES (?, ?, ?, ?)', (kind, scope, start, end))
 
-    def trade_counts(self, start, end):
+    def trade_activity(self, start, end):
         with self.lock, closing(self.db.execute('''
-            SELECT symbol, COUNT(*) FROM records WHERE kind = 'trade' AND created BETWEEN ? AND ?
+            SELECT symbol, COUNT(*), MAX(created) FROM records WHERE kind = 'trade' AND created BETWEEN ? AND ?
             GROUP BY symbol ORDER BY COUNT(*) DESC, symbol
         ''', (start, end))) as query:
-            return [{'symbol': symbol, 'count': count} for symbol, count in query]
+            return query.fetchall()
+
+    def read_trade_page(self, start, end, symbol, query):
+        with self.lock:
+            return read_trade_page(self.db, start, end, symbol, query)
+
+    def read_trade_statistics(self, start, end, symbol, query, bucket):
+        with self.lock:
+            return read_trade_statistics(self.db, start, end, symbol, query, bucket)
 
     def read_records(self, kinds, symbol, start, end):
         placeholders = ', '.join('?' for _ in kinds)

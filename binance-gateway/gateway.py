@@ -17,9 +17,10 @@ from urllib.parse import parse_qs, urlsplit
 import websocket
 
 from binance_client import BinanceClient, BinanceError, configure_credentials, epoch_ms, load_credentials
-from cache import Cache, dumps, order_row, record_key, stream_rows
-from history import History, KINDS, PERIODS, TRADE_SETTLE_MS, history_start
+from cache import Cache, dumps, intersect_ranges, missing_ranges, order_row, record_key, stream_rows
+from history import History, KINDS, PERIODS, TRADE_SETTLE_MS, TRADE_SYMBOLS, history_start
 from market import MarkPrices
+from trade_reports import BUCKETS, TradeQuery
 from updates import Updates
 
 
@@ -29,6 +30,7 @@ ACCOUNT_INTERVAL = 10
 ORDERS_INTERVAL = 120
 ASSET_INTERVAL = 15
 SETTINGS_INTERVAL = 300
+CONTRACT_INTERVAL = 3600
 SYMBOL_PATTERN = re.compile(r'[A-Z0-9_]{1,30}')
 
 
@@ -146,7 +148,7 @@ class Gateway:
         self.history.remember_trade_symbols(dict.fromkeys((row['symbol'] for row in rows), self.client.exchange_ms()))
 
     def _poll_inputs(self):
-        settings_due = 0
+        settings_due = contracts_due = 0
         while not self.stop.is_set():
             started = time.monotonic()
             forced = self.wake_inputs.is_set()
@@ -162,6 +164,11 @@ class Gateway:
             if not backoff and not self.stop.is_set():
                 backoff = self._capture('asset-index', self._refresh_asset_index)
             self.updates.publish('account')
+            if not backoff and not self.stop.is_set() and started >= contracts_due:
+                backoff = self._capture('trade-assets', self._refresh_trade_assets)
+                retry = self.errors.get('trade-assets')
+                contracts_due = time.monotonic() + max(backoff, 60 if retry else CONTRACT_INTERVAL)
+                self.updates.publish('trades')
             self._wait_poll(self.wake_inputs, started, ASSET_INTERVAL, backoff)
 
     def _refresh_settings(self):
@@ -184,6 +191,14 @@ class Gateway:
         rates = {row['symbol']: row for row in self.client.asset_index()}
         self.cache.save_snapshot('asset-index', epoch_ms(), rates)
 
+    def _refresh_trade_assets(self):
+        contracts = self.client.exchange_info()['symbols']
+        previous = self.cache.snapshot('trade-assets')
+        assets = previous['data'] if previous else {}
+        current = {row['symbol']: {'quoteAsset': row['quoteAsset'], 'marginAsset': row['marginAsset']}
+                   for row in contracts if row.get('quoteAsset') and row.get('marginAsset')}
+        self.cache.save_snapshot('trade-assets', epoch_ms(), {**assets, **current})
+
     def _poll_orders(self):
         while not self.stop.is_set():
             started = time.monotonic()
@@ -193,7 +208,6 @@ class Gateway:
                 healthy = self.stream['state'] == 'connected' and not self.errors['open-orders']
             interval = ORDERS_INTERVAL if healthy else 15
             self._wait_poll(self.wake_orders, started, interval, backoff)
-
     def _sync_orders(self):
         requested = time.perf_counter_ns()
         with self.order_sync_lock:
@@ -365,7 +379,8 @@ class Gateway:
                             self.account_generation != self.stream_generation)
                 settings_pending = self.config_revision != self.config_calibrated
                 settings_ok = not settings_pending and not self.errors.get('margin-settings')
-                inputs_ok = not (self.errors.get('risk-tiers') or self.errors.get('asset-index'))
+                tier_error = self.errors.get('risk-tiers')
+                rate_error = self.errors.get('asset-index')
         now = epoch_ms()
         symbols = {row['symbol'] for row in positions['data']}
         assets = {row['marginAsset'] + 'USD' for row in positions['data'] if row.get('marginAsset')}
@@ -374,14 +389,26 @@ class Gateway:
             'tiers': {symbol: tiers['data'][symbol] for symbol in symbols if tiers and symbol in tiers['data']},
             'rates': {asset: rates['data'][asset] for asset in assets if rates and asset in rates['data']},
         }
-        reference_fresh = (tiers is not None and rates is not None and inputs_ok and
-                           now - rates['asOf'] <= 45_000 and now - tiers['asOf'] <= 2 * SETTINGS_INTERVAL * 1000)
-        market_ready = bool(private_ok and not awaiting and settings_ok and not meta['stale'] and reference_fresh)
+        tier_status = reference_status(tiers, now, 2 * SETTINGS_INTERVAL * 1000, tier_error)
+        rate_status = reference_status(rates, now, 45_000, rate_error)
+        if not symbols:
+            tier_status['stale'] = rate_status['stale'] = False
+        elif tiers is not None and symbols - reference['tiers'].keys():
+            tier_status['stale'] = True
+            tier_status['error'] = tier_status['error'] or '部分持仓的维持保证金档位缺失。'
+        if rates is not None and assets - reference['rates'].keys():
+            rate_status['stale'] = True
+            rate_status['error'] = rate_status['error'] or '部分持仓的美元折算价缺失。'
+        reference['status'] = {'tiers': tier_status, 'rates': rate_status}
+        market_ready = bool(private_ok and not awaiting and settings_ok and not meta['stale'] and
+                            not tier_status['stale'] and not rate_status['stale'])
         market_until = None
         if market_ready:
-            market_until = min(stamp + (2 * ACCOUNT_INTERVAL + 5) * 1000, rates['asOf'] + 45_000,
-                               tiers['asOf'] + 2 * SETTINGS_INTERVAL * 1000)
-        reconciling = not refreshed or (private_ok and (awaiting or settings_pending))
+            deadlines = [stamp + (2 * ACCOUNT_INTERVAL + 5) * 1000]
+            if symbols:
+                deadlines.extend((rate_status['validUntil'], tier_status['validUntil']))
+            market_until = min(deadlines)
+        reconciling = not refreshed or (private_ok and (awaiting or not settings_ok))
         return 200, {**meta, 'account': account['data'], 'positions': positions['data'],
                      'multiAssets': config['multiAssets'], 'marginTypes': {s: config['marginTypes'].get(s) for s in symbols},
                      'reference': reference, 'marketReady': market_ready, 'marketUntil': market_until,
@@ -408,41 +435,72 @@ class Gateway:
         return (200 if stamp is not None else 503), {**meta, 'data': rows}
 
     def read_history(self, group, symbol, period, force=False):
+        if group == 'trades':
+            return self.read_trades(symbol, period, force)
         days = PERIODS[period]
         job = {'state': 'cached', 'error': None}
         if symbol is not None:
             job = self.history.request(group, symbol, days, force=force)
         end = self.client.exchange_ms()
-        settled_end = end - TRADE_SETTLE_MS
-        if group == 'trades':
-            with self.lock:
-                end = max(end, self.last_trade_time)
         start = history_start(end, days)
         kinds = KINDS[group]
         payload = {'symbol': symbol, 'period': period, 'from': start, 'to': end}
         with self.cache.lock:
             rows = self.cache.read_records(kinds, symbol, start, end)
-            if group == 'trades':
-                trade_symbols = self.cache.trade_counts(start, end)
-                payload['symbols'] = trade_symbols
-                if symbol is None:
-                    known = self.history.known_trade_symbols(start)
-                    symbols = sorted({row['symbol'] for row in trade_symbols} | known)
-                    job = self.history.request_trade_symbols(symbols, days, force=force)
-                    ranges = self.cache.shared_ranges('trade', symbols, start, settled_end)
-                else:
-                    ranges = self.cache.ranges('trade', symbol, start, settled_end)
-                coverage = {'trade': ranges}
+            coverage = ({kind: self.cache.ranges(kind, symbol, start, end) for kind in kinds}
+                        if symbol is not None else {})
+            current = self.cache.open_orders
+            rows = [{**row, 'current': record_key(row) in current} for row in rows]
+        return 200, {**payload, 'history': {'state': job['state'], 'error': job['error'], 'coveredRanges': coverage},
+                     'data': rows}
+
+    def read_trades(self, symbol, period, force=False, *, query=None, bucket=None, request_history=True):
+        days = PERIODS[period]
+        now = self.client.exchange_ms()
+        with self.lock:
+            end = max(now, self.last_trade_time)
+            stream_connected = self.stream['state'] == 'connected'
+            stream_error = self.stream['error']
+        start, settled_end = history_start(now, days), now - TRADE_SETTLE_MS
+        with self.cache.lock:
+            activity = self.cache.trade_activity(start, end)
+            latest = max((stamp for name, _, stamp in activity if symbol is None or name == symbol), default=None)
+            if symbol is None:
+                discovered = sorted({name for name, _, _ in activity} | self.history.known_trade_symbols(start))
+                discovery = self.cache.ranges(TRADE_SYMBOLS, None, start, settled_end)
+                checked = self.cache.shared_ranges('trade', discovered, start, settled_end) if discovered else discovery
+                ranges = intersect_ranges(discovery, checked)
             else:
-                coverage = ({kind: self.cache.ranges(kind, symbol, start, end) for kind in kinds}
-                            if symbol is not None else {})
-                current = self.cache.open_orders
-                rows = [{**row, 'current': record_key(row) in current} for row in rows]
-        if group == 'trades':
-            with self.lock:
-                payload['streamConnected'] = self.stream['state'] == 'connected'
-                payload['streamError'] = self.stream['error']
-        return 200, {**payload, 'history': {**job, 'coveredRanges': coverage}, 'data': rows}
+                discovered = [symbol]
+                ranges = self.cache.ranges('trade', symbol, start, settled_end)
+            gaps = list(missing_ranges(ranges, start, settled_end))
+            if request_history or force:
+                if symbol is None:
+                    job = self.history.request_trade_symbols(discovered, days, force=force)
+                else:
+                    job = self.history.request('trades', symbol, days, force=force)
+            else:
+                job = self.history.trade_status(symbol, discovered, uncovered=bool(gaps))
+
+            pagination = None
+            if bucket:
+                rows, pagination = self.cache.read_trade_statistics(start, end, symbol, query, bucket)
+                snapshot = self.cache.snapshot('trade-assets')
+                assets = snapshot['data'] if snapshot else {}
+                for row in rows:
+                    row.update(assets.get(row['symbol'], {'quoteAsset': None, 'marginAsset': None}))
+            elif query:
+                rows, pagination = self.cache.read_trade_page(start, end, symbol, query)
+            else:
+                rows = self.cache.read_records(('trade',), symbol, start, end)
+        result = {'symbol': symbol, 'period': period, 'from': start, 'to': end, 'latestTradeAt': latest,
+                  'symbols': [{'symbol': name, 'count': count} for name, count, _ in activity],
+                  'streamConnected': stream_connected, 'streamError': stream_error,
+                  'history': {'state': job['state'], 'error': job['error'], 'coveredRanges': {'trade': ranges}, 'missingRanges': gaps,
+                              'checkedThrough': settled_end, 'symbolCount': len(discovered)}, 'data': rows}
+        if pagination is not None:
+            result['pagination'] = pagination
+        return 200, result
 
     def health(self):
         snapshots = {}
@@ -455,6 +513,13 @@ class Gateway:
         return 200, {'service': 'binance-um-gateway', 'ready': all(not item['stale'] for item in snapshots.values()),
                      'stream': stream, 'snapshots': snapshots,
                      'market': {name: row['asOf'] for name, row in self.market.read().items()}}
+
+
+def reference_status(snapshot, now, lifetime, error):
+    as_of = snapshot['asOf'] if snapshot is not None else None
+    valid_until = as_of + lifetime if as_of is not None else None
+    return {'asOf': as_of, 'validUntil': valid_until, 'stale': bool(error or not valid_until or now > valid_until),
+            'error': error}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -495,11 +560,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(*gateway.read_updates(query.get('cursor', [''])[0]))
         if url.path == '/v1/open-orders':
             return self.reply(*gateway.read_open_orders(symbol, force))
-        if url.path in ('/v1/orders', '/v1/trades'):
+        if url.path in ('/v1/orders', '/v1/trades', '/v1/trade-stats'):
             period = query.get('period', ['3month'])[0]
             if period not in PERIODS:
                 return self.reply(400, {'error': 'period 可选 7day、1month、3month。'})
-            return self.reply(*gateway.read_history(url.path.rsplit('/', 1)[1], symbol, period, force))
+            if url.path == '/v1/orders':
+                return self.reply(*gateway.read_history('orders', symbol, period, force))
+            bucket = query.get('bucket', ['day'])[0] if url.path == '/v1/trade-stats' else None
+            if bucket is not None and bucket not in BUCKETS:
+                return self.reply(400, {'error': '统计周期可选 day、week、month、symbol。'})
+            paged = bucket is not None or any(key not in ('period', 'symbol', 'refresh', 'sync') for key in query)
+            try:
+                trade_query = TradeQuery.from_params(query) if paged else None
+            except ValueError as error:
+                return self.reply(400, {'error': str(error)})
+            return self.reply(*gateway.read_trades(symbol, period, force, query=trade_query, bucket=bucket,
+                                                   request_history=query.get('sync') != ['0']))
         return self.reply(404, {'error': '接口不存在。'})
 
     def log_message(self, *_):

@@ -119,6 +119,9 @@ class BinanceClient:
     def asset_index(self):
         return self._request('GET', '/fapi/v1/assetIndex')
 
+    def exchange_info(self):
+        return self._request('GET', '/fapi/v1/exchangeInfo')
+
     def connect_stream(self, listen_key):
         return self._connect(f'/private/ws/{listen_key}')
 

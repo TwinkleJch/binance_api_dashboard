@@ -45,8 +45,8 @@ class GatewayUpdatesTest(unittest.TestCase):
         gateway = self.gateway
         cache = gateway.cache
         cache.save_snapshot('margin-settings', self.stamp, {'multiAssets': True, 'marginTypes': {'BTCUSDC': 'CROSSED'}})
-        cache.save_snapshot('risk-tiers', self.stamp, {})
-        cache.save_snapshot('asset-index', self.stamp, {})
+        cache.save_snapshot('risk-tiers', self.stamp, {'BTCUSDC': [{'notionalFloor': 0}]})
+        cache.save_snapshot('asset-index', self.stamp, {'USDCUSD': {'bidRate': '1', 'askRate': '1'}})
         gateway.config_calibrated = gateway.config_revision
         gateway.stream.update(state='connected')
         gateway._refresh_account()
@@ -66,6 +66,13 @@ class GatewayUpdatesTest(unittest.TestCase):
         routes['/fapi/v3/positionRisk'] = positions
         gateway._refresh_account()
         self.assertTrue(gateway.read_live()[1]['marketReady'])
+
+        cache.save_snapshot('asset-index', self.stamp - 120_000, {'USDCUSD': {'bidRate': '1', 'askRate': '1'}})
+        _, sample = gateway.read_live()
+        self.assertFalse(sample['marketReady'])
+        self.assertFalse(sample['stale'])
+        self.assertTrue(sample['reference']['status']['rates']['stale'])
+        self.assertFalse(sample['reference']['status']['tiers']['stale'])
 
     def test_updates_resume_after_gateway_restart(self):
         updates = self.gateway.updates

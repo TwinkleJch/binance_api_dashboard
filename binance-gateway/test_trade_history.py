@@ -1,11 +1,13 @@
 import threading
 import time
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import Mock
 
 from cache import Cache, DAY_MS, trade_row
 from gateway import Gateway
-from history import LIMIT, TRADE_SETTLE_MS, WINDOW_MS, history_start
+from history import LIMIT, TRADE_OVERLAP_MS, TRADE_SETTLE_MS, WINDOW_MS, history_start
+from trade_reports import TradeQuery
 
 
 class TradeHistoryTest(unittest.TestCase):
@@ -100,7 +102,7 @@ class TradeHistoryTest(unittest.TestCase):
         self.assertEqual(cache.ranges('trade-symbols', None, 100, 200), [(100, 200)])
         self.assertEqual(cache.snapshot('trade-symbols')['data']['BTCUSDC'], 100)
 
-    def test_refresh_reads_only_uncovered_time_after_cached_ranges(self):
+    def test_refresh_extends_cached_range_and_recovers_delayed_fills(self):
         end = 1_800_000_000_000
         start = history_start(end, 90)
         old_end = end - TRADE_SETTLE_MS
@@ -121,7 +123,10 @@ class TradeHistoryTest(unittest.TestCase):
 
         new_end = end + 60_000
         client.exchange_ms.return_value = new_end
-        client.get.side_effect = lambda endpoint, **params: []
+        late = {'symbol': 'ETHUSDC', 'id': 3, 'orderId': 30, 'time': old_end - 20_000}
+        recent = {'symbol': 'ETHUSDC', 'id': 4, 'orderId': 40, 'time': old_end - 5_000}
+        cache.save_history('trade', 'ETHUSDC', [trade_row(recent)], start, old_end, covered=True)
+        client.get.side_effect = lambda endpoint, **params: [late, recent]
         _, result = gateway.read_history('trades', 'ETHUSDC', '3month', force=True)
         self.assertEqual(result['history']['state'], 'queued')
 
@@ -139,9 +144,65 @@ class TradeHistoryTest(unittest.TestCase):
         self.assertEqual(len(trade_calls), 1)
         params = trade_calls[0].kwargs
         self.assertEqual(params['symbol'], 'ETHUSDC')
-        self.assertEqual(params['startTime'], old_end + 1)
+        self.assertEqual(params['startTime'], old_end + 1 - TRADE_OVERLAP_MS)
         self.assertEqual(params['endTime'], new_end - TRADE_SETTLE_MS)
         self.assertEqual(params['limit'], LIMIT)
+        records = cache.read_records(('trade',), 'ETHUSDC', start, new_end)
+        self.assertCountEqual([row['id'] for row in records], ['2', '3', '4'])
+        self.assertEqual(cache.ranges('trade', 'ETHUSDC', start, new_end), [(start, new_end - TRADE_SETTLE_MS)])
+
+    def test_cached_page_filters_before_slicing_and_does_not_schedule_sync(self):
+        now = 1_800_000_000_000
+        start, end = history_start(now, 7), now - TRADE_SETTLE_MS
+        client, cache = Mock(), Cache(':memory:')
+        client.exchange_ms.return_value = now
+        gateway = Gateway(client, cache)
+        self.addCleanup(gateway.close)
+        rows = [trade_row({'symbol': 'BTCUSDT', 'id': i, 'orderId': str(10 ** 20 + i), 'time': end - i,
+                           'side': 'BUY' if i % 2 else 'SELL', 'price': str(i * 10)})
+                for i in range(1, 8)]
+        cache.save_history('trade', 'BTCUSDT', rows, start, end, covered=True)
+        cache.save_history('trade-symbols', None, [], start, end - 1000, covered=True)
+        query = TradeQuery.from_params({'page': ['2'], 'limit': ['2'], 'side': ['BUY'],
+                                        'filter.price': ['≥ 30'], 'sort': ['price'], 'order': ['asc']})
+
+        _, result = gateway.read_trades(None, '7day', query=query, request_history=False)
+
+        self.assertEqual(result['pagination'], {'page': 2, 'pages': 2, 'limit': 2, 'total': 3})
+        self.assertEqual([row['id'] for row in result['data']], ['7'])
+        self.assertEqual(result['latestTradeAt'], end - 1)
+        self.assertEqual(result['history']['coveredRanges']['trade'], [(start, end - 1000)])
+        self.assertEqual(result['history']['missingRanges'], [(end - 999, end)])
+        self.assertEqual(gateway.history.jobs, {})
+        client.get.assert_not_called()
+
+    def test_statistics_groups_by_beijing_period_and_commission_asset(self):
+        def stamp(utc):
+            return int(datetime.fromisoformat(utc).replace(tzinfo=timezone.utc).timestamp() * 1000)
+
+        before = stamp('2026-11-29T15:59:59')
+        monday = stamp('2026-11-29T16:00:00')
+        december = stamp('2026-11-30T16:00:00')
+        cache = Cache(':memory:')
+        self.addCleanup(cache.close)
+        rows = [trade_row({'symbol': 'BTCUSDT', 'id': ident, 'orderId': 10 + ident, 'time': when,
+                           'quoteQty': value, 'realizedPnl': value, 'commission': fee, 'commissionAsset': asset})
+                for ident, when, value, fee, asset in ((1, before, '0.3', '0.01', 'USDT'),
+                    (2, monday, '0.1', '0.02', 'USDT'), (3, december, '0.2', '0.03', 'BNB'))]
+        cache.save_history('trade', 'BTCUSDT', rows, before, december, covered=True)
+        query = TradeQuery.from_params({})
+
+        daily, _ = cache.read_trade_statistics(before, december, None, query, 'day')
+        weekly, _ = cache.read_trade_statistics(before, december, None, query, 'week')
+        monthly, _ = cache.read_trade_statistics(before, december, None, query, 'month')
+        by_symbol, _ = cache.read_trade_statistics(before, december, None, query, 'symbol')
+
+        self.assertEqual([row['period'] for row in daily], ['2026-12-01', '2026-11-30', '2026-11-29'])
+        self.assertEqual([row['period'] for row in weekly], ['2026-11-30', '2026-11-23'])
+        self.assertEqual([row['period'] for row in monthly], ['2026-12', '2026-11'])
+        self.assertEqual((weekly[0]['quoteQty'], weekly[0]['realizedPnl']), ('0.3', '0.3'))
+        self.assertEqual(weekly[0]['fees'], [{'asset': 'BNB', 'amount': '0.03'}, {'asset': 'USDT', 'amount': '0.02'}])
+        self.assertEqual((by_symbol[0]['period'], by_symbol[0]['count']), (None, 3))
 
     def test_shared_ranges_reports_only_time_covered_for_every_symbol(self):
         cache = Cache(':memory:')

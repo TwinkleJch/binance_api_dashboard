@@ -4,7 +4,7 @@ import threading
 import time
 
 from binance_client import BinanceError, epoch_ms
-from cache import DAY_MS, ORDER_GROUPS, order_row, trade_row
+from cache import DAY_MS, ORDER_GROUPS, missing_ranges, order_row, trade_row
 
 
 PERIODS = {'7day': 7, '1month': 30, '3month': 90}
@@ -22,6 +22,7 @@ TRADE_SYMBOLS = 'trade-symbols'
 TRADE_INTERVAL = 300
 TRADE_FALLBACK_INTERVAL = 30
 TRADE_SETTLE_MS = 2000
+TRADE_OVERLAP_MS = 120_000
 
 
 def history_start(end, days):
@@ -61,19 +62,21 @@ class History:
     def request_trade_symbols(self, symbols, days, *, force=False):
         states = [self.request('trades', None, days, force=force)]
         states.extend(self.request('trades', symbol, days, force=force) for symbol in symbols)
-        state_names = {item['state'] for item in states}
-        if 'queued' in state_names:
-            state = 'queued'
-        elif 'loading' in state_names:
-            state = 'loading'
-        elif 'error' in state_names:
-            state = 'error'
-        elif 'partial' in state_names:
-            state = 'partial'
-        else:
-            state = 'ready'
-        error = next((item['error'] for item in states if item['error']), None)
-        return {'state': state, 'error': error, 'symbolCount': len(symbols)}
+        return self._combined_status(states, uncovered=False)
+
+    def trade_status(self, symbol, symbols, *, uncovered):
+        scopes = (None, *symbols) if symbol is None else (symbol,)
+        with self.ready:
+            states = [self.jobs[key] for name in scopes if (key := ('trades', name)) in self.jobs]
+            return self._combined_status(states, uncovered=uncovered)
+
+    @staticmethod
+    def _combined_status(states, *, uncovered):
+        names = {job['state'] for job in states}
+        state = next((name for name in ('queued', 'loading', 'error', 'partial') if name in names),
+                     'cached' if uncovered else 'ready')
+        error = next((job['error'] for job in states if job['error']), None)
+        return {'state': state, 'error': error}
 
     def stream_changed(self, connected):
         with self.ready:
@@ -139,7 +142,15 @@ class History:
     def _fetch_windows(self, kinds, symbol, start, end):
         windows = []
         for kind in kinds:
-            for first, last in self.cache.missing(kind, symbol, start, end):
+            covered = self.cache.ranges(kind, symbol, start, end)
+            gaps = list(missing_ranges(covered, start, end))
+            if kind in ('trade', TRADE_SYMBOLS) and covered and gaps:
+                # 合并重叠区间，接收已经标记为覆盖的迟到成交或收入。
+                overlap_start = max(start, min(covered[-1][1] + 1, end) - TRADE_OVERLAP_MS)
+                while gaps and gaps[-1][1] >= overlap_start - 1:
+                    overlap_start = min(overlap_start, gaps.pop()[0])
+                gaps.append((overlap_start, end))
+            for first, last in gaps:
                 while first <= last:
                     left = max(first, last - WINDOW_MS + 1)
                     windows.append((last, left, kind))
@@ -156,7 +167,7 @@ class History:
             return self._fetch_windows((TRADE_SYMBOLS,), None, start, end)
         finally:
             if not self.stop.is_set():
-                cached = {item['symbol'] for item in self.cache.trade_counts(start, end)}
+                cached = {symbol for symbol, _, _ in self.cache.trade_activity(start, end)}
                 for symbol in sorted(cached | self.known_trade_symbols(start)):
                     self.request('trades', symbol, days, force=True)
 
