@@ -1,0 +1,30 @@
+{
+  "schema": "binance-um-scenario/1",
+  "asOf": "2026-01-01T09:00:00+08:00",
+  "account": {
+    "equity": "1040",
+    "mm": "7.2",
+    "pnl": "40"
+  },
+  "positions": [
+    {
+      "symbol": "ETHUSDT",
+      "side": "BOTH",
+      "asset": "USDT",
+      "qty": "1",
+      "entry": "1400",
+      "mark": "1440",
+      "pnl": "40",
+      "mm": "7.2"
+    }
+  ],
+  "assets": {
+    "USDT": {"equity": "1040", "bid": "1", "ask": "1"}
+  },
+  "tiers": {
+    "ETHUSDT": [
+      {"floor": "0", "cap": "2000", "rate": "0.005", "cum": "0"},
+      {"floor": "2000", "cap": "100000", "rate": "0.01", "cum": "10"}
+    ]
+  }
+}

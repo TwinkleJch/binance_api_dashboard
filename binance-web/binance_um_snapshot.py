@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -60,8 +61,15 @@ def build_snapshot(reader, data, balance_rows):
     if not data['positions']:
         return scenario_sample(data, balance_rows, {}, {})
     brackets = {r['symbol']: r['brackets'] for r in reader.get('/fapi/v1/leverageBracket')}
+    tiers_at = time.time_ns() // 1_000_000
     quotes = {r['symbol']: r for r in reader.asset_index()}
-    return scenario_sample(data, balance_rows, brackets, quotes)
+    rates_at = time.time_ns() // 1_000_000
+    snapshot = scenario_sample(data, balance_rows, brackets, quotes)
+    snapshot['referenceStatus'] = {
+        'tiers': {'asOf': tiers_at, 'validUntil': tiers_at + 600_000, 'stale': False},
+        'rates': {'asOf': rates_at, 'validUntil': rates_at + 45_000, 'stale': False},
+    }
+    return snapshot
 
 
 def scenario_sample(data, balance_rows, brackets, quotes):

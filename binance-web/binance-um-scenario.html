@@ -89,6 +89,17 @@ main { --buffer-ink: #805513; --buffer-width: 0%; } main.buffer-breach { --buffe
 .table-section { margin: 24px 0 20px; }
 .table-heading { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 4px 10px; padding: 7px 0; margin-bottom: 6px; background: var(--paper); }
 .table-actions { display: flex; align-items: center; gap: 14px; }
+.scenario-add { display: grid; grid-template-columns: minmax(190px,1.3fr) minmax(130px,.8fr) minmax(140px,.9fr) auto; align-items: end; gap: 10px 14px; padding: 12px 14px; margin: 8px 0 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--white); }
+.scenario-add label { display: grid; gap: 4px; color: var(--muted); font-size: 11px; }
+.scenario-add input,.scenario-add select { width: 100%; min-width: 0; min-height: 35px; border: 1px solid #bdc7bc; border-radius: 4px; padding: 5px 8px; background: var(--white); color: var(--ink); font: 13px var(--sans); }
+.scenario-add-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.scenario-add-summary { grid-column: 1 / -1; display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
+.scenario-add-summary:empty { display: none; }
+.scenario-add-item { display: flex; align-items: center; justify-content: space-between; gap: 7px 12px; padding-top: 6px; border-top: 1px solid var(--line); }
+.scenario-add-item:first-child { padding-top: 0; border-top: 0; }
+.scenario-add-item-copy { min-width: 0; overflow-wrap: anywhere; }
+.scenario-add-item-actions { display: flex; flex: 0 0 auto; gap: 6px; }
+.scenario-add-item-actions .action { min-height: 28px; padding: 4px 8px; font-size: 11px; }
 .compact-risk { display: none; align-items: baseline; gap: 5px; color: var(--forest); font-size: 12px; white-space: nowrap; }
 .compact-risk strong { font: 650 15px var(--mono); } .compact-risk.breach { color: var(--red); }
 .show-ratio .compact-risk { display: inline-flex; }
@@ -190,8 +201,61 @@ summary::-webkit-details-marker { display: none; } summary::after { content: '+'
 .sort-button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sort-button span { display: inline-block; min-width: .8em; color: var(--green); }
 .records-empty { padding: 18px 0; color: var(--muted); font-size: 13px; }
+.page-controls { display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 10px 0; }
+.page-controls output { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.history-coverage { margin: 10px 0 18px; padding: 0 12px; }
+.history-coverage summary { padding: 8px 0; color: var(--muted); font-size: 12px; }
+.history-coverage ul { margin: 0 0 10px; padding-left: 18px; font-variant-numeric: tabular-nums; }
+.history-coverage p { margin: 0 0 6px; font-size: 12px; }
+.review-result { flex-wrap: wrap; }
+.review-field,.review-period { display: flex; align-items: center; gap: 6px 9px; color: var(--muted); font-size: 12px; }
+.review-field { flex-wrap: wrap; min-width: 0; }
+.review-field select { max-width: 100%; }
+.review-field select,.review-period select { min-height: 32px; border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; background: var(--white); color: var(--ink); font: inherit; }
+.review-details { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px 16px; margin: 12px 0 4px; padding: 10px 0; border-block: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.review-details div { min-width: 0; }
+.review-details dt { color: var(--muted); font-size: 11px; }
+.review-details dd { margin: 2px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.review-chart { min-width: 0; margin-top: 8px; }
+.review-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.review-chart text { fill: var(--ink); pointer-events: none; font-variant-numeric: tabular-nums; }
+.review-chart .axis { fill: var(--muted); }
+.review-chart .guide { stroke: var(--line); pointer-events: none; }
+.review-chart .trade-hit:focus-visible { outline: 2px solid var(--forest); outline-offset: 2px; }
+.review-chart .position-path { fill: none; stroke: #596f62; stroke-width: 2; stroke-linejoin: round; pointer-events: none; }
+.review-chart .position-hover { pointer-events: none; }
+.review-chart .position-hover[hidden] { display: none; }
+.review-chart .position-hover line { stroke: var(--muted); stroke-dasharray: 3 4; opacity: .75; }
+.review-chart .position-hover circle { fill: var(--forest); stroke: var(--white); stroke-width: 2; }
+.review-chart .position-hover rect { fill: var(--white); stroke: var(--line); }
+.review-chart .position-hover text { fill: var(--ink); }
+.review-chart .trade-leader { stroke: var(--muted); pointer-events: none; }
+.review-chart .selected-anchor { fill: var(--muted); pointer-events: none; }
+.review-chart .crosshair { stroke: var(--muted); stroke-dasharray: 3 4; opacity: .75; pointer-events: none; }
+.review-chart .selected-ring { fill: none; stroke: var(--ink); pointer-events: none; }
+.review-chart .trade,.review-chart .trade-hit { cursor: pointer; }
+.review-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 16px; margin: 0 0 18px; color: var(--muted); font-size: 12px; }
+.review-legend .buy { color: var(--green); }
+.review-legend .sell { color: var(--red); }
+.review-legend .review-range { margin-left: auto; }
+.review-empty { padding: 16px 0; color: var(--muted); font-size: 13px; }
+.risk-settings input { min-height: 34px; min-width: 0; border: 1px solid #bdc7bc; border-radius: 4px; padding: 4px 8px; background: var(--white); color: var(--ink); font: inherit; }
+.risk-settings { width: min(420px, calc(100% - 32px)); padding: 22px; border: 1px solid var(--line); border-radius: 8px; background: var(--white); color: var(--ink); }
+.risk-settings::backdrop { background: rgb(24 35 28 / .45); }
+.risk-settings h2 { margin: 0 0 8px; }
+.risk-settings form,.risk-settings label { display: grid; gap: 8px; }
+.risk-settings p { margin: 0 0 8px; color: var(--muted); }
+.risk-settings .records-error { color: var(--red); }
+.risk-settings-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.scenario-inputs { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
+.scenario-inputs[data-state=stale] { color: var(--red); }
 @media (max-width: 720px) {
   .records-heading { padding-top: 16px; }
+  .review-details { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px 12px; }
+  .scenario-add { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .scenario-add label:first-child,.scenario-add-actions { grid-column: 1 / -1; }
+  .scenario-add input,.scenario-add select { font-size: 16px; }
+  .review-legend .review-range { width: 100%; margin-left: 0; }
   .records-controls { grid-template-columns: minmax(0,1fr); }
   .records-control-group { align-items: start; }
   .records-caption { line-height: 30px; }
@@ -288,16 +352,28 @@ summary::-webkit-details-marker { display: none; } summary::after { content: '+'
       <button class="action" id="feed-refresh" type="button" aria-label="手动刷新数据源"><span aria-hidden="true">↻</span>刷新</button>
     </div>
     <button class="action" id="import" type="button"><span aria-hidden="true">↥</span>载入快照</button><input type="file" id="file" accept=".json,application/json" hidden>
+    <button class="action" id="open-risk-settings" type="button">风险设置</button>
   </div>
 </div></header>
-<nav class="mode-nav wrap" aria-label="看板导航"><a id="scenario-link" href="http://127.0.0.1:8765/scenario" target="_blank" rel="noopener noreferrer" aria-current="page">价格试算</a><a id="live-link" href="http://127.0.0.1:8765/live" target="_blank" rel="noopener noreferrer">实时看板</a><a id="orders-link" href="http://127.0.0.1:8765/orders" target="_blank" rel="noopener noreferrer">委托单</a><a id="trades-link" href="http://127.0.0.1:8765/trades" target="_blank" rel="noopener noreferrer">成交明细</a></nav>
+<nav class="mode-nav wrap" aria-label="看板导航"><a id="scenario-link" href="http://127.0.0.1:8765/scenario" target="_blank" rel="noopener noreferrer" aria-current="page">价格试算</a><a id="live-link" href="http://127.0.0.1:8765/live" target="_blank" rel="noopener noreferrer">实时看板</a><a id="orders-link" href="http://127.0.0.1:8765/orders" target="_blank" rel="noopener noreferrer">委托单</a><a id="trades-link" href="http://127.0.0.1:8765/trades" target="_blank" rel="noopener noreferrer">成交明细</a><a id="review-link" href="http://127.0.0.1:8765/review" target="_blank" rel="noopener noreferrer">成交复盘</a></nav>
+<dialog class="risk-settings" id="risk-settings" aria-labelledby="risk-settings-title">
+  <form id="risk-settings-form">
+    <h2 id="risk-settings-title">风险设置</h2>
+    <p>起始缓冲用于计算线性强平进度。剩余缓冲降到入金线时，页面会提示。留空可关闭对应指标。</p>
+    <label>起始缓冲（USD）<input id="initial-buffer" type="number" min="0.01" step="0.01" inputmode="decimal" autocomplete="off"></label>
+    <label>入金线（USD）<input id="funding-buffer" type="number" min="0.01" step="0.01" inputmode="decimal" autocomplete="off"></label>
+    <p class="records-error" id="risk-settings-error" role="alert"></p>
+    <div class="risk-settings-actions"><button class="action" id="close-risk-settings" type="button">取消</button><button class="action restore" type="submit">保存</button></div>
+  </form>
+</dialog>
 <main class="wrap" id="simulator">
-  <div class="intro"><h1>全仓保证金试算</h1><p>以当前持仓为基准，拖动标记价试算盈亏、维持保证金和剩余缓冲。仅适用于启用联合保证金且所有非零持仓均为全仓的 U 本位账户。</p></div>
+  <div class="intro"><h1>全仓保证金试算</h1><p>以当前持仓为基准，调整标记价或模拟加仓，查看盈亏、维持保证金和剩余缓冲。仅适用于启用联合保证金且所有非零持仓均为全仓的 U 本位账户。</p></div>
   <div class="scenario-source">
     <div role="status"><strong id="scenario-source">本机实时看板</strong><small id="source-time">打开后自动读取持仓，也可载入本地快照。</small></div>
     <a class="action restore" id="open-scenario" href="http://127.0.0.1:8765/scenario" target="_blank" rel="noopener noreferrer">打开实时持仓试算 ↗</a>
   </div>
   <div class="notice" id="notice" role="status"></div>
+  <p class="scenario-inputs" id="scenario-inputs" role="status" hidden></p>
   <section class="summary" id="scenario-summary" aria-label="账户试算结果" hidden>
     <div class="risk" id="risk">
       <div class="risk-head"><strong>账户保证金比率</strong><small id="risk-state"></small></div>
@@ -329,6 +405,13 @@ summary::-webkit-details-marker { display: none; } summary::after { content: '+'
       <div class="table-actions"><span class="compact-risk" id="compact-risk">全仓比率 <strong id="compact-ratio">—</strong></span><button class="action restore" id="reset" type="button" disabled><span aria-hidden="true">↶</span>恢复基准价</button></div>
       <div class="compact-buffer" id="compact-buffer" aria-hidden="true" hidden><span>线性强平进度</span><span class="buffer-track"></span><strong id="compact-progress">—</strong></div>
     </div>
+    <form class="scenario-add" id="scenario-add-form" hidden>
+      <label>模拟加仓合约<select id="scenario-add-position" required></select></label>
+      <label>加仓成交价<input id="scenario-add-price" type="number" min="0" step="any" inputmode="decimal" required></label>
+      <label>加仓数量<input id="scenario-add-quantity" type="number" min="0" step="any" inputmode="decimal" required></label>
+      <div class="scenario-add-actions"><button class="action restore" id="scenario-add-submit" type="submit">模拟加仓</button><button class="action" id="scenario-add-cancel-edit" type="button" hidden>取消编辑</button><button class="action" id="scenario-add-reset" type="button" disabled>清除全部模拟加仓</button></div>
+      <div class="scenario-add-summary" id="scenario-add-summary" role="status"></div>
+    </form>
     <div class="table-box"><table aria-label="逐笔持仓价格试算">
       <colgroup><col class="symbol"><col class="position"><col class="price"><col class="pnl"><col class="mm"><col class="tier"></colgroup>
       <thead><tr><th scope="col">合约</th><th scope="col">持仓数量</th><th scope="col">试算标记价</th><th scope="col">未实现盈亏</th><th scope="col">维持保证金</th><th scope="col">档位维保率</th></tr></thead><tbody id="rows"></tbody>
@@ -336,13 +419,14 @@ summary::-webkit-details-marker { display: none; } summary::after { content: '+'
   </section>
   <details><summary>计算规则与快照</summary>
     <div class="notes">
-      <p><strong>账户保证金比率</strong> = 美元维持保证金 ÷ 美元账户权益 × 100%。比率达到 100% 触及强平线。越线后的数值按原仓位外推。</p>
-      <p><strong>线性强平进度</strong> 表示起始缓冲已消耗的比例。剩余缓冲等于账户权益减去维持保证金。剩余缓冲达到或高于起点时，进度为 0%，降至零时触及 100% 强平线。两页都在剩余缓冲降至设定的固定金额时提示已到入金线。</p>
+      <p><strong>账户保证金比率</strong> = 美元维持保证金 ÷ 美元账户权益 × 100%。比率达到 100% 触及强平线。越线后的数值按试算仓位外推。</p>
+      <p><strong>线性强平进度</strong> 表示起始缓冲已消耗的比例。剩余缓冲等于账户权益减去维持保证金。剩余缓冲达到或高于起点时，进度为 0%，降至零时触及 100% 强平线。可在「风险设置」输入起始缓冲和入金线。</p>
       <p><strong>档位维保率</strong> 按各合约的试算名义价值选档。单笔维持保证金 = 数量绝对值 × 标记价 × 档位维保率 − 该档速算数。</p>
       <p><strong>价格与折算</strong> 以快照的浮盈亏为起点，每笔增量为带方向的数量 × 标记价变动。各币种权益为正时按买价、为负时按卖价折美元，维持保证金按卖价折算。账户合计以币安快照加上上述变化计算。</p>
+      <p><strong>模拟加仓</strong> 先输入成交价，再输入数量。每笔记录单独参与数量、综合成本和盈亏计算，可编辑或删除。保存后，试算标记价设为该笔成交价，可继续用滑块调价。手续费和资金费按 0 计。</p>
       <p><strong>调价范围</strong> 滑块从快照价起步，左右各 50%。拖到端点可继续向该方向调价。左右方向键每次调整区间中心价的 0.1%。</p>
       <p><strong>试算基准</strong> 打开本机试算时自动读取看板最近一次采样，并补齐合约档位和美元折算价。调价期间仓位、折算价和基准价格固定。</p>
-      <p><strong>更新持仓</strong> 加仓、平仓或入金后，点击右上角「刷新」。刷新成功后，滑块回到本次采样的标记价。「恢复基准价」只撤销本次调价。</p>
+      <p><strong>更新持仓</strong> 加仓、平仓或入金后，点击右上角「刷新」。刷新成功后，以新快照重新试算。「恢复基准价」重置标记价，「清除模拟加仓」撤销模拟仓位。</p>
       <p><strong>离线试算</strong> 点击「载入快照」可使用 <code>binance_um_snapshot.py</code> 导出的 JSON 文件。</p>
       <p><strong>实时看板</strong> 在本机运行 <code>python .\binance_um_live.py</code> 后，从页面顶部进入。看板约每 10 秒从币安读取一次持仓和保证金。</p>
       <p><strong>仓位采样时间</strong> <span id="detail-time">—</span><br><a href="https://www.binance.info/zh-CN/support/faq/detail/c983a9268cfa4e70a4916c276bb3b7bc" target="_blank" rel="noreferrer">币安联合保证金规则 ↗</a></p>
@@ -466,14 +550,14 @@ summary::-webkit-details-marker { display: none; } summary::after { content: '+'
       <button class="quiet-action" type="submit">查询</button>
     </form>
     <div class="record-filter-grid" id="trades-fields" hidden>
-      <label>合约<input data-record-filter="symbol" type="search" placeholder="如 BTCUSDT" autocomplete="off"></label>
-      <label>成交时间<input data-record-filter="time" type="search" placeholder="如 12-08 或 13:30" autocomplete="off"></label>
-      <label>成交价<input data-record-filter="price" type="search" placeholder="如 ≥ 65000" autocomplete="off"></label>
-      <label>成交额<input data-record-filter="quoteQty" type="search" placeholder="如 ≥ 100" autocomplete="off"></label>
-      <label>数量<input data-record-filter="qty" type="search" placeholder="如 ≥ 0.01" autocomplete="off"></label>
-      <label>已实现盈亏<input data-record-filter="realizedPnl" type="search" placeholder="如 &lt; 0" autocomplete="off"></label>
-      <label>手续费<input data-record-filter="commission" type="search" placeholder="如 &gt; 0 或 USDT" autocomplete="off"></label>
-      <label>订单号<input data-record-filter="orderId" type="search" inputmode="numeric" autocomplete="off"></label>
+      <label>合约<input data-record-filter="symbol" type="search" placeholder="如 BTCUSDT" maxlength="80" autocomplete="off"></label>
+      <label>成交时间<input data-record-filter="time" type="search" placeholder="如 12-08 或 13:30" maxlength="80" autocomplete="off"></label>
+      <label>成交价<input data-record-filter="price" type="search" placeholder="如 ≥ 65000" maxlength="80" autocomplete="off"></label>
+      <label>成交额<input data-record-filter="quoteQty" type="search" placeholder="如 ≥ 100" maxlength="80" autocomplete="off"></label>
+      <label>数量<input data-record-filter="qty" type="search" placeholder="如 ≥ 0.01" maxlength="80" autocomplete="off"></label>
+      <label>已实现盈亏<input data-record-filter="realizedPnl" type="search" placeholder="如 &lt; 0" maxlength="80" autocomplete="off"></label>
+      <label>手续费<input data-record-filter="commission" type="search" placeholder="如 &gt; 0 或 USDT" maxlength="80" autocomplete="off"></label>
+      <label>订单号<input data-record-filter="orderId" type="search" inputmode="numeric" maxlength="80" autocomplete="off"></label>
     </div>
   </section>
   <p class="records-error" id="trades-error" role="status"></p>
@@ -500,7 +584,44 @@ summary::-webkit-details-marker { display: none; } summary::after { content: '+'
     </table>
   </div>
   <p id="trades-empty" class="records-empty" role="status" hidden></p>
-  <p id="trades-note" class="records-note" hidden></p>
+  <div class="page-controls" id="trades-pages" hidden>
+    <button class="action" id="trades-prev" type="button">上一页</button><output id="trades-page-number"></output><button class="action" id="trades-next" type="button">下一页</button>
+  </div>
+  <details class="history-coverage" id="trades-coverage" hidden><summary></summary><div></div></details>
+</main>
+<main class="wrap" id="review-board" hidden>
+  <div class="records-heading"><h1>成交复盘</h1></div>
+  <section class="records-controls" aria-label="成交复盘查询">
+    <label class="review-period">历史范围<select id="review-period" aria-label="历史范围"><option value="3month">最近 3 个月</option><option value="1month">最近 1 个月</option><option value="7day">最近 7 天</option></select></label>
+    <div class="records-control-group records-contracts">
+      <span class="records-caption" id="review-contract-label">合约</span>
+      <div class="symbol-pills" id="review-symbol-pills" role="group" aria-labelledby="review-contract-label" aria-live="polite"><span class="records-muted">正在读取</span></div>
+    </div>
+    <div class="records-actions"><button class="quiet-action disclosure" id="review-history-toggle" type="button" aria-expanded="false" aria-controls="review-history-form">查历史合约</button></div>
+    <form class="history-symbol-search" id="review-history-form" hidden>
+      <input id="review-history-symbol" type="search" placeholder="合约代码，例如 BTCUSDT" aria-label="历史合约代码" autocomplete="off" spellcheck="false" required pattern="\s*[A-Za-z0-9_]{1,30}\s*">
+      <button class="quiet-action" type="submit">查询</button>
+    </form>
+  </section>
+  <p class="records-error" id="review-error" role="status"></p>
+  <div class="records-result review-result" id="review-result" hidden>
+    <div class="records-summary"><strong id="review-result-symbol"></strong><span class="records-count" id="review-count" role="status"></span></div>
+    <label class="review-field" id="review-picker" hidden>查看成交<select id="review-trade"></select></label>
+  </div>
+  <dl class="review-details" id="review-details" aria-live="polite" aria-atomic="true" hidden>
+    <div><dt>末笔成交 · 北京时间</dt><dd><time id="review-time"></time></dd></div>
+    <div><dt>成交均价</dt><dd id="review-price"></dd></div>
+    <div><dt>成交数量</dt><dd id="review-quantity"></dd></div>
+    <div><dt title="订单首笔成交前至末笔成交后">净持仓变化</dt><dd id="review-position"></dd></div>
+  </dl>
+  <div class="review-chart" id="review-chart" hidden></div>
+  <p class="review-empty" id="review-empty" role="status">正在读取成交和持仓。</p>
+  <p class="records-note" id="review-density" hidden></p>
+  <div class="review-legend" id="review-legend" hidden aria-label="图例和数据范围">
+    <span><span class="buy" aria-hidden="true">▲</span> 买入</span><span><span class="sell" aria-hidden="true">▼</span> 卖出</span>
+    <span class="review-range" id="review-range"></span>
+  </div>
+  <details class="history-coverage" id="review-coverage" hidden><summary></summary><div></div></details>
 </main>
 <template id="position-row"><tr>
   <td><span class="contract"></span><small class="sub entry"></small></td>
@@ -520,20 +641,103 @@ summary::-webkit-details-marker { display: none; } summary::after { content: '+'
 const byId = id => document.getElementById(id);
 const money = new Intl.NumberFormat('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const priceFormat = new Intl.NumberFormat('en-US', {maximumFractionDigits: 10});
+const compactScenarioPriceFormat = new Intl.NumberFormat('en-US', {maximumFractionDigits: 2});
+function formatScenarioPrice(p, value) {
+  const compact = p.symbol === 'NVDAUSDT' || p.symbol.startsWith('BTC');
+  return (compact ? compactScenarioPriceFormat : priceFormat).format(value);
+}
+const fundingProgressFormat = new Intl.NumberFormat('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const recordAmount = new Intl.NumberFormat('en-US', {maximumFractionDigits: 8});
 const sliderPrice = new Intl.NumberFormat('en-US', {maximumSignificantDigits: 7});
 const percentMove = new Intl.NumberFormat('zh-CN', {style:'percent', signDisplay:'exceptZero', maximumFractionDigits:2});
 const ratioFormat = new Intl.NumberFormat('en-US', {maximumFractionDigits: 2, minimumFractionDigits: 2});
 const beijing = new Intl.DateTimeFormat('sv-SE', {dateStyle: 'short', timeStyle: 'medium', timeZone: 'Asia/Shanghai'});
-const initialBuffer = 2500;
-const fundingBuffer = 900;
-const fundingProgress = (initialBuffer - fundingBuffer) * 100 / initialBuffer;
-const fundingPercentText = priceFormat.format(fundingProgress) + '%';
+const riskSettingsKey = 'binance-dashboard-risk-settings';
+let riskSettings = readRiskSettings();
 let snapshot;
+let scenarioReference;
+let scenarioExpiry;
 let rowViews = [];
+const simulatedAdditions = new Map();
+let nextAdditionId = 1;
+let editingAddition = null;
 let pendingLoad = null;
 const viewSources = new Map();
 let activeView = 'scenario';
+
+function readRiskSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(riskSettingsKey));
+    return validateRiskSettings(saved?.initialBuffer, saved?.fundingBuffer);
+  } catch {
+    return {initialBuffer:null, fundingBuffer:null};
+  }
+}
+
+function validateRiskSettings(initialBuffer = null, fundingBuffer = null) {
+  for (const value of [initialBuffer, fundingBuffer]) {
+    if (value === null) continue;
+    const cents = Math.round(value * 100);
+    if (typeof value !== 'number' || !Number.isSafeInteger(cents) || cents <= 0 || cents / 100 !== value) {
+      throw new Error('请输入大于零的美元金额，最多两位小数。');
+    }
+  }
+  if (initialBuffer !== null && fundingBuffer !== null && fundingBuffer >= initialBuffer) {
+    throw new Error('入金线必须低于起始缓冲。');
+  }
+  return {initialBuffer, fundingBuffer};
+}
+
+function riskFundingProgress() {
+  const {initialBuffer, fundingBuffer} = riskSettings;
+  return initialBuffer === null || fundingBuffer === null || fundingBuffer >= initialBuffer ? null :
+    (initialBuffer - fundingBuffer) / initialBuffer * 100;
+}
+
+function renderRiskSettings() {
+  const progress = riskFundingProgress();
+  document.documentElement.style.setProperty('--funding-progress', (progress ?? 0) + '%');
+  for (const mark of document.querySelectorAll('.funding-mark')) {
+    mark.hidden = progress === null;
+    mark.textContent = progress === null ? '' : fundingProgressFormat.format(progress) + '% 入金线';
+  }
+  if (snapshot) update();
+  window.dispatchEvent(new Event('risk-settings-changed'));
+}
+
+byId('open-risk-settings').addEventListener('click', () => {
+  byId('initial-buffer').value = riskSettings.initialBuffer ?? '';
+  byId('funding-buffer').value = riskSettings.fundingBuffer ?? '';
+  byId('risk-settings-error').textContent = '';
+  byId('risk-settings').showModal();
+});
+byId('close-risk-settings').addEventListener('click', () => byId('risk-settings').close());
+byId('risk-settings-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const amount = id => byId(id).value === '' ? null : byId(id).valueAsNumber;
+  let settings;
+  try {
+    settings = validateRiskSettings(amount('initial-buffer'), amount('funding-buffer'));
+  } catch (error) {
+    byId('risk-settings-error').textContent = error.message;
+    return;
+  }
+  try {
+    localStorage.setItem(riskSettingsKey, JSON.stringify(settings));
+  } catch {
+    byId('risk-settings-error').textContent = '浏览器无法保存设置，请检查本地存储权限。';
+    return;
+  }
+  riskSettings = settings;
+  byId('risk-settings').close();
+  renderRiskSettings();
+});
+window.addEventListener('storage', event => {
+  if (event.key === riskSettingsKey || event.key === null) {
+    riskSettings = readRiskSettings();
+    renderRiskSettings();
+  }
+});
 
 function setSource(view, changes) {
   viewSources.set(view, {...viewSources.get(view), ...changes});
@@ -613,19 +817,41 @@ function parseSnapshot(raw) {
 function priceAtOffset(center, percent) { return center * ((100 + percent) / 100); }
 function dollarValue(equity, quote) { return equity * (equity >= 0 ? quote.bid : quote.ask); }
 function signed(value) { return (value < -.004999999 ? '−' : value >= .005 ? '+' : '') + money.format(Math.abs(value)); }
-function positionAt(p, price) {
-  const n = Math.abs(p.qty) * price, delta = p.qty * (price - p.mark);
-  if (price <= 0 || !Number.isFinite(n) || !Number.isFinite(delta)) return {pnl:null, mm:null, tier:null, error:'价格超出可计算范围'};
-  const pnl = p.pnl + delta, tier = bandAt(p.bands, n);
+function additionRows(p) {
+  return simulatedAdditions.get(p) ?? [];
+}
+
+function summarizeAdditions(p, additions = additionRows(p)) {
+  const original = Math.abs(p.qty);
+  const added = additions.reduce((total, row) => total + row.quantity, 0);
+  const value = additions.reduce((total, row) => total + row.quantity * row.price, 0);
+  const total = original + added;
+  const averagePrice = added ? value / added : null;
+  const entry = total ? (original * p.entry + value) / total : p.entry;
+  return {added, value, total, averagePrice, entry};
+}
+
+function positionAt(p, price, additions) {
+  const summary = summarizeAdditions(p, additions);
+  const signedAdded = Math.sign(p.qty) * summary.added;
+  const notional = Math.abs(p.qty + signedAdded) * price;
+  const addedPnl = additions.reduce((total, row) => total + Math.sign(p.qty) * row.quantity * (price - row.price), 0);
+  const pnl = p.pnl + p.qty * (price - p.mark) + addedPnl;
+  if (price <= 0 || !Number.isFinite(notional) || !Number.isFinite(pnl)) {
+    return {pnl:null, mm:null, tier:null, error:'仓位或价格超出可计算范围'};
+  }
+  const tier = bandAt(p.bands, notional);
   if (!tier) return {pnl, mm:null, tier:null, error:'名义价值超出最高风险档位'};
-  return {pnl, mm:price === p.mark ? p.mm : Math.max(0, n * tier.rate - tier.cum), tier, error:''};
+  const mm = !additions.length && price === p.mark ? p.mm : Math.max(0, notional * tier.rate - tier.cum);
+  return {pnl, mm, tier, error:''};
 }
 function accountRisk(equity, mm, hasPositions) {
   const ratio = equity !== null && equity > 0 && mm !== null ? 100 * mm / equity : null;
   // 按币安美元金额的精度判断触线，避免小数相减在边界上产生偏差。
   const buffer = equity !== null && mm !== null ? Number((equity - mm).toFixed(8)) : null;
   const breach = hasPositions && buffer !== null && buffer <= 0;
-  const progress = hasPositions && buffer !== null
+  const {initialBuffer} = riskSettings;
+  const progress = hasPositions && buffer !== null && initialBuffer !== null
     ? Math.max(0, initialBuffer - buffer) / initialBuffer * 100 : null;
   return {ratio, buffer, breach, progress};
 }
@@ -651,14 +877,17 @@ function accountAt(data, results) {
 }
 function progressLabel(progress, buffer) {
   const rounded = ratioFormat.format(progress);
+  const fundingProgress = riskFundingProgress();
+  const {fundingBuffer} = riskSettings;
   // 临界点附近保留触线方向，避免把尚有缓冲的数值四舍五入为已触线。
-  if (rounded === ratioFormat.format(fundingProgress) && buffer !== fundingBuffer) {
-    return (buffer > fundingBuffer ? '<' : '>') + fundingPercentText;
+  if (fundingProgress !== null && rounded === ratioFormat.format(fundingProgress) && buffer !== fundingBuffer) {
+    return (buffer > fundingBuffer ? '<' : '>') + priceFormat.format(fundingProgress) + '%';
   }
   return rounded === '100.00' && buffer !== 0 ? (buffer > 0 ? '<100%' : '>100%') : rounded + '%';
 }
 
 function renderBuffer({buffer, progress, breach}) {
+  const {initialBuffer, fundingBuffer} = riskSettings;
   const amountLabel = buffer !== null && buffer < 0 && breach ? '越线缺口' : '剩余缓冲';
   const amountText = buffer === null ? '—' : money.format(breach ? Math.abs(buffer) : buffer) + ' USD';
   byId('headroom-label').textContent = amountLabel;
@@ -668,7 +897,7 @@ function renderBuffer({buffer, progress, breach}) {
   const available = Number.isFinite(progress);
   byId('buffer-scale').hidden = !available;
   byId('compact-buffer').hidden = !available;
-  let text = '—', note;
+  let text = '—', note = '';
   if (available) {
     text = progressLabel(progress, buffer);
     const width = Math.max(0, Math.min(100, progress));
@@ -678,16 +907,23 @@ function renderBuffer({buffer, progress, breach}) {
     meter.setAttribute('aria-valuetext', text + '，' + amountLabel + ' ' + amountText);
     note = '每消耗 ' + money.format(initialBuffer / 100) + ' USD 缓冲，进度增加 1 个百分点。';
     if (buffer - initialBuffer >= .005) note = '缓冲比起点多 ' + money.format(buffer - initialBuffer) + ' USD。';
-    if (!breach && buffer <= fundingBuffer) note = '已到入金线。' + note;
-    if (breach) note = buffer === 0 ? '权益等于维持保证金，已触及强平线。' : '已越过强平线，数值按原仓位外推。';
   } else if (!snapshot.positions.length) {
     note = '空仓，无强平进度。';
-  } else {
+  } else if (buffer === null) {
     note = '当前价格或风险档位超出试算范围。';
+  } else if (initialBuffer === null) {
+    note = '可在「风险设置」中填写起始缓冲以显示线性强平进度。';
   }
+  if (snapshot.positions.length && buffer !== null && fundingBuffer !== null && buffer <= fundingBuffer) {
+    note = '已到入金线。' + note;
+  }
+  if (breach) note = buffer === 0 ? '权益等于维持保证金，已触及强平线。' : '已越过强平线，数值按试算仓位外推。';
   byId('buffer-progress').textContent = text;
   byId('compact-progress').textContent = text;
-  byId('buffer-note').textContent = '起始缓冲 ' + money.format(initialBuffer) + ' USD · 入金线 ' + money.format(fundingBuffer) + ' USD。' + note;
+  const configured = [];
+  if (initialBuffer !== null) configured.push('起始缓冲 ' + money.format(initialBuffer) + ' USD');
+  if (fundingBuffer !== null) configured.push('入金线 ' + money.format(fundingBuffer) + ' USD');
+  byId('buffer-note').textContent = (configured.length ? configured.join(' · ') + '。' : '') + note;
 }
 
 function colorAmount(el, amount) {
@@ -703,7 +939,7 @@ function keepCurrentScenario() {
   // 用户继续调价后，迟到的同步或文件读取结果不能替换当前基准。
   pendingLoad.abort();
   pendingLoad = null;
-  setSource('scenario', {busy:false, state:'ok', status:'已保留试算'});
+  setSource('scenario', {busy:false, status:'已保留试算'});
   showNotice('已保留当前试算。如需切换基准，请刷新或载入快照。');
 }
 function bindRow(p, i, control) {
@@ -711,8 +947,8 @@ function bindRow(p, i, control) {
   const find = selector => tr.querySelector(selector);
   tr.dataset.symbol = p.symbol;
   find('.contract').textContent = p.symbol;
-  find('.entry').textContent = '开仓 ' + priceFormat.format(p.entry);
-  find('.position-size').textContent = priceFormat.format(Math.abs(p.qty));
+  find('.entry').textContent = '开仓 ' + formatScenarioPrice(p, p.entry);
+  find('.position-size').textContent = recordAmount.format(Math.abs(p.qty));
   find('.direction').textContent = p.qty > 0 ? '多' : '空';
   find('.direction').classList.add(p.qty > 0 ? 'long' : 'short');
   for (const cell of tr.querySelectorAll('.currency')) cell.textContent = p.asset;
@@ -733,9 +969,142 @@ function bindRow(p, i, control) {
     update();
     input.focus({preventScroll:true});
   });
-  return {p, tr, control, input, error, extend, price:find('.scenario-price'), move:find('.move'),
+  return {p, tr, control, input, error, extend, positionSize:find('.position-size'), entry:find('.entry'), price:find('.scenario-price'), move:find('.move'),
           lower:find('.lower'), upper:find('.upper'), pnl:find('.row-pnl'), mm:find('.row-mm'), rate:find('.row-rate'), tier:find('.row-tier')};
 }
+function resetScenarioAdditionForm({keepPosition = false} = {}) {
+  const position = byId('scenario-add-position');
+  const selected = keepPosition ? position.value : '';
+  editingAddition = null;
+  byId('scenario-add-form').reset();
+  if (keepPosition && selected !== '') position.value = selected;
+  position.disabled = false;
+  byId('scenario-add-submit').textContent = '模拟加仓';
+  byId('scenario-add-cancel-edit').hidden = true;
+}
+
+function deleteScenarioAddition(p, id) {
+  const next = additionRows(p).filter(row => row.id !== id);
+  if (next.length) simulatedAdditions.set(p, next);
+  else simulatedAdditions.delete(p);
+  if (editingAddition?.p === p && editingAddition.id === id) resetScenarioAdditionForm();
+  renderScenarioAdditions();
+  update();
+  showNotice('已删除 ' + p.symbol + ' 的一笔模拟加仓。');
+}
+
+function editScenarioAddition(p, id) {
+  const record = additionRows(p).find(row => row.id === id);
+  const index = rowViews.findIndex(view => view.p === p);
+  if (!record || index < 0) return;
+  editingAddition = {p, id};
+  const position = byId('scenario-add-position');
+  position.value = String(index);
+  position.disabled = true;
+  byId('scenario-add-price').value = String(record.price);
+  byId('scenario-add-quantity').value = String(record.quantity);
+  byId('scenario-add-submit').textContent = '保存修改';
+  byId('scenario-add-cancel-edit').hidden = false;
+  byId('scenario-add-price').focus({preventScroll:true});
+}
+
+function renderScenarioAdditions() {
+  byId('scenario-add-reset').disabled = simulatedAdditions.size === 0;
+  const summary = byId('scenario-add-summary');
+  summary.replaceChildren();
+  for (const {p} of rowViews) {
+    const additions = additionRows(p);
+    if (!additions.length) continue;
+    const original = Math.abs(p.qty);
+    let added = 0;
+    let value = 0;
+    additions.forEach((record, index) => {
+      const before = original + added;
+      added += record.quantity;
+      value += record.quantity * record.price;
+      const after = original + added;
+      const entry = (original * p.entry + value) / after;
+      const line = document.createElement('div');
+      line.className = 'scenario-add-item';
+      const copy = document.createElement('span');
+      copy.className = 'scenario-add-item-copy';
+      copy.textContent = p.symbol + ' ' + (p.qty > 0 ? '多仓' : '空仓') + ' · 加仓 ' + (index + 1) +
+        ' · 成交价 ' + formatScenarioPrice(p, record.price) + ' · 数量 ' + recordAmount.format(record.quantity) +
+        ' · 持仓 ' + recordAmount.format(before) + ' → ' + recordAmount.format(after) +
+        ' · 综合成本 ' + formatScenarioPrice(p, entry) + ' ' + p.asset;
+      const actions = document.createElement('span');
+      actions.className = 'scenario-add-item-actions';
+      const edit = document.createElement('button');
+      edit.className = 'action';
+      edit.type = 'button';
+      edit.textContent = '编辑';
+      edit.addEventListener('click', () => editScenarioAddition(p, record.id));
+      const remove = document.createElement('button');
+      remove.className = 'action';
+      remove.type = 'button';
+      remove.textContent = '删除';
+      remove.addEventListener('click', () => deleteScenarioAddition(p, record.id));
+      actions.append(edit, remove);
+      line.append(copy, actions);
+      summary.append(line);
+    });
+  }
+}
+
+byId('scenario-add-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const position = byId('scenario-add-position');
+  const view = rowViews[Number(position.value)];
+  if (!view) return;
+  const price = byId('scenario-add-price').valueAsNumber;
+  const quantity = byId('scenario-add-quantity').valueAsNumber;
+  if (!(quantity > 0) || !(price > 0) || !Number.isFinite(quantity) || !Number.isFinite(price)) {
+    showNotice('请输入大于零的加仓成交价和数量。', true);
+    return;
+  }
+  const {p, control} = view;
+  const additions = [...additionRows(p)];
+  if (editingAddition) {
+    if (editingAddition.p !== p) return;
+    const index = additions.findIndex(row => row.id === editingAddition.id);
+    if (index < 0) {
+      resetScenarioAdditionForm();
+      renderScenarioAdditions();
+      return;
+    }
+    additions[index] = {...additions[index], price, quantity};
+  } else {
+    additions.push({id:nextAdditionId++, price, quantity});
+  }
+  const next = summarizeAdditions(p, additions);
+  if (!Number.isFinite(next.total) || !Number.isFinite(next.entry)) {
+    showNotice('模拟加仓数量或成本超出可计算范围。', true);
+    return;
+  }
+  keepCurrentScenario();
+  // 加仓成交价同时作为该合约的当前试算标记价。
+  control.center = price;
+  control.offset = 0;
+  simulatedAdditions.set(p, additions);
+  resetScenarioAdditionForm({keepPosition:true});
+  renderScenarioAdditions();
+  update();
+  showNotice(p.symbol + ' 试算标记价已设为加仓成交价。');
+  byId('scenario-add-price').focus({preventScroll:true});
+});
+byId('scenario-add-cancel-edit').addEventListener('click', () => {
+  resetScenarioAdditionForm();
+  showNotice('已取消编辑。');
+});
+byId('scenario-add-reset').addEventListener('click', () => {
+  if (!simulatedAdditions.size) return;
+  keepCurrentScenario();
+  simulatedAdditions.clear();
+  resetScenarioAdditionForm();
+  renderScenarioAdditions();
+  update();
+  showNotice('已清除全部模拟加仓。');
+});
 function update() {
   const pending = new Set();
   const results = rowViews.map(view => {
@@ -743,18 +1112,22 @@ function update() {
     const selected = priceAtOffset(control.center, control.offset);
     // 两腿共用试算价，回到基准时分别采用币安原始快照的精度。
     const price = selected === control.base ? p.mark : selected;
-    const value = positionAt(p, price);
-    const changed = price !== p.mark;
+    const additions = additionRows(p);
+    const value = positionAt(p, price, additions);
+    const summary = summarizeAdditions(p, additions);
+    const changed = price !== p.mark || additions.length > 0;
     view.tr.dataset.edited = String(changed);
     if (changed) pending.add(p.symbol);
     if (input.valueAsNumber !== control.offset) input.value = String(control.offset);
-    const formatted = sliderPrice.format(price);
+    view.positionSize.textContent = recordAmount.format(summary.total);
+    view.entry.textContent = (additions.length ? '综合成本 ' : '开仓 ') + formatScenarioPrice(p, additions.length ? summary.entry : p.entry);
+    const formatted = formatScenarioPrice(p, price);
     view.price.textContent = formatted;
     view.move.textContent = '较快照 ' + percentMove.format(price / p.mark - 1);
-    view.move.title = '快照价 ' + priceFormat.format(p.mark) + ' ' + p.asset;
+    view.move.title = '快照价 ' + formatScenarioPrice(p, p.mark) + ' ' + p.asset;
     input.setAttribute('aria-valuetext', formatted + ' ' + p.asset + '，' + view.move.textContent);
-    view.lower.textContent = sliderPrice.format(priceAtOffset(control.center, Number(input.min)));
-    view.upper.textContent = sliderPrice.format(priceAtOffset(control.center, Number(input.max)));
+    view.lower.textContent = formatScenarioPrice(p, priceAtOffset(control.center, Number(input.min)));
+    view.upper.textContent = formatScenarioPrice(p, priceAtOffset(control.center, Number(input.max)));
     const atLow = control.offset === Number(input.min), atHigh = control.offset === Number(input.max);
     view.extend.hidden = !(atLow || (atHigh && !value.error));
     view.extend.textContent = atLow ? '← 继续下调' : '继续上调 →';
@@ -781,13 +1154,13 @@ function update() {
   byId('risk').classList.toggle('breach', totals.breach);
   byId('fill').style.width = (totals.breach ? 100 : Math.min(totals.ratio ?? 0, 100)) + '%';
   let state = pending.size ? '试算价格' : '快照原价';
-  if (results.some(r => r.error)) state = '价格超出范围';
+  if (results.some(r => r.error)) state = '超出试算范围';
   else if (totals.breach) state = totals.equity <= 0 ? '权益 ≤ 0 · 已触线' : '已触及强平线';
   else if (!snapshot.positions.length && totals.ratio === null) state = '空仓 · 比率无定义';
   byId('risk-state').textContent = state;
   renderBuffer(totals);
-  byId('count').textContent = snapshot.positions.length + ' 笔' + (pending.size ? ' · 已调整 ' + pending.size + ' 个合约' : '');
-  byId('reset').disabled = !pending.size && rowViews.every(v => v.control.center === v.control.base);
+  byId('count').textContent = snapshot.positions.length + ' 笔持仓' + (pending.size ? ' · 已试算 ' + pending.size + ' 个合约' : '');
+  byId('reset').disabled = rowViews.every(v => v.control.center === v.control.base && v.control.offset === 0);
 }
 function useSnapshot(raw, source) {
   const next = parseSnapshot(raw);
@@ -797,7 +1170,16 @@ function useSnapshot(raw, source) {
     return bindRow(p, i, controls.get(p.symbol));
   });
   snapshot = next; rowViews = nextRows;
+  simulatedAdditions.clear();
+  nextAdditionId = 1;
+  resetScenarioAdditionForm();
   byId('rows').replaceChildren(...rowViews.map(v => v.tr));
+  const form = byId('scenario-add-form');
+  form.reset();
+  form.hidden = !rowViews.length;
+  byId('scenario-add-position').replaceChildren(...next.positions.map((p, index) =>
+    new Option(p.symbol + ' · ' + (p.qty > 0 ? '多仓' : '空仓'), String(index))));
+  renderScenarioAdditions();
   byId('empty').hidden = rowViews.length > 0;
   const time = beijing.format(new Date(snapshot.asOf));
   byId('scenario-source').textContent = '试算基准 · ' + source;
@@ -823,10 +1205,59 @@ async function readLiveScenario(signal, force) {
   const data = await response.json();
   if (!response.ok) {
     const wait = Math.ceil(data.refreshAfterMs / 1000);
-    throw new Error((data.error || '看板服务暂不可用。') + (wait > 0 ? ` 约 ${wait} 秒后可重试。` : ''));
+    const error = new Error((data.error || '看板服务暂不可用。') + (wait > 0 ? ` 约 ${wait} 秒后可重试。` : ''));
+    error.referenceStatus = data.referenceStatus;
+    throw error;
   }
   return data;
 }
+
+function watchScenarioReference(raw, offline, loaded = true) {
+  clearTimeout(scenarioExpiry);
+  scenarioReference = {raw, offline, loaded};
+  renderScenarioReference();
+}
+
+function renderScenarioReference() {
+  if (!scenarioReference) return;
+  const {raw, offline, loaded} = scenarioReference;
+  const line = byId('scenario-inputs');
+  const accountStamp = Date.parse(raw.asOf);
+  const now = Date.now();
+  const {parts, stale, deadlines} = scenarioReferenceStatus(raw, offline, loaded, now);
+  if (offline) parts.push('离线试算');
+  if (stale && loaded) parts.push('当前为已有基准，刷新后可校准');
+  line.hidden = !parts.length;
+  line.dataset.state = stale ? 'stale' : 'ok';
+  line.textContent = parts.join(' ｜ ');
+  if (loaded && !pendingLoad && !byId('notice').classList.contains('error')) {
+    setSource('scenario', {state:stale ? 'stale' : 'ok',
+      status:stale ? '试算基准待校准' : offline ? '已载入快照' : '基准已载入',
+      asOf:Number.isFinite(accountStamp) ? accountStamp : null});
+  }
+  if (deadlines.length) scenarioExpiry = setTimeout(renderScenarioReference, Math.min(...deadlines) - now);
+}
+
+function scenarioReferenceStatus(raw, offline, loaded, now) {
+  const accountStale = !offline && (raw.accountStale ?? raw.stale) === true;
+  const deadlines = [];
+  let stale = accountStale;
+  const parts = Object.entries({rates:'美元折算价', tiers:'维持保证金档位'}).flatMap(([key, label]) => {
+    const input = raw.referenceStatus?.[key];
+    if ((!loaded && !input) || (loaded && !raw.positions?.length)) return [];
+    if (offline) return [label + '随快照固定'];
+    const validUntil = input?.validUntil;
+    const expired = Number.isFinite(validUntil) && now >= validUntil;
+    const bad = !input?.asOf || input.stale || expired;
+    stale ||= bad;
+    if (!bad && Number.isFinite(validUntil)) deadlines.push(validUntil);
+    const stamp = input?.asOf ? ' · ' + displayTime(input.asOf) : '';
+    const status = input?.error ? '更新异常' : !input?.asOf ? '待读取' : bad ? '已过期' : '有效';
+    return [label + ' ' + status + stamp];
+  });
+  return {parts, stale, deadlines};
+}
+
 async function loadScenario(file, force = false) {
   pendingLoad?.abort();
   const request = new AbortController();
@@ -837,10 +1268,14 @@ async function loadScenario(file, force = false) {
   try {
     const raw = file ? JSON.parse(await file.text()) : await readLiveScenario(request.signal, force);
     if (pendingLoad !== request) return;
-    if (force && raw.stale) throw new Error(raw.error || '网关仍在校准账户。');
+    if (force && snapshot) {
+      const {parts, stale} = scenarioReferenceStatus(raw, false, true, Date.now());
+      if (stale) throw new Error(raw.error || (raw.accountStale ? '网关正在校准账户。' : parts.join(' ｜ ')));
+    }
     useSnapshot(raw, file ? '本地文件 · ' + file.name : '实时看板');
     setSource('scenario', {name:file ? '本地快照' : recordsSource(raw, '实时看板'),
       state:raw.stale ? 'stale' : 'ok', status:raw.stale ? '使用已有基准' : '已更新', asOf:snapshot.asOf});
+    watchScenarioReference(raw, Boolean(file));
   } catch (error) {
     if (pendingLoad !== request) return;
     let reason = error.message;
@@ -850,12 +1285,17 @@ async function loadScenario(file, force = false) {
     if (request.signal.aborted) reason = '读取本机实时看板超时。';
     const kept = snapshot ? ' 当前显示上一次载入的基准和试算价格。' : '';
     showNotice((file ? '快照载入失败。' : '刷新失败。') + reason + kept, true);
+    if (!snapshot && error.referenceStatus) watchScenarioReference({referenceStatus:error.referenceStatus}, false, false);
     setSource('scenario', {state:'stale', status:snapshot ? '保留上次基准' : '读取失败'});
   } finally {
     clearTimeout(timeout);
     if (pendingLoad === request) {
       pendingLoad = null;
       setSource('scenario', {busy:false});
+      if (scenarioReference?.loaded && !byId('notice').textContent) {
+        clearTimeout(scenarioExpiry);
+        renderScenarioReference();
+      }
     }
   }
 }
@@ -901,17 +1341,19 @@ function renderLive(data) {
   const table = byId('live-rows');
   const rows = data.positions.map((position, index) => livePositionRow(position, table.children[index]));
   const {ratio, buffer, progress, breach} = accountRisk(equity, mm, rows.length > 0);
-  const gap = buffer - fundingBuffer;
-  const hit = rows.length > 0 && gap <= 0;
+  const {initialBuffer, fundingBuffer} = riskSettings;
+  const gap = fundingBuffer === null ? null : buffer - fundingBuffer;
+  const hit = rows.length > 0 && gap !== null && gap <= 0;
   byId('live-equity').textContent = money.format(equity);
   byId('live-mm').textContent = money.format(mm);
   byId('live-ratio').textContent = ratio === null ? (breach ? '已触线' : '—') : ratioFormat.format(ratio) + '%';
   byId('live-pnl').textContent = signed(pnl); colorAmount(byId('live-pnl'), pnl);
   byId('live-buffer').textContent = money.format(buffer);
-  const label = progress === null ? '空仓' : progressLabel(progress, buffer);
+  const label = progress === null ? (breach ? '已触及强平线' : rows.length ? '未设置' : '空仓') : progressLabel(progress, buffer);
   byId('live-progress').textContent = label;
-  byId('live-baseline').textContent = '起始缓冲 ' + money.format(initialBuffer) + ' USD' +
-    (progress !== null && buffer - initialBuffer >= .005 ? ' · 当前比起点多 ' + money.format(buffer - initialBuffer) + ' USD' : '');
+  byId('live-baseline').textContent = initialBuffer === null ? '在「风险设置」中填写起始缓冲。' :
+    '起始缓冲 ' + money.format(initialBuffer) + ' USD' +
+      (progress !== null && buffer - initialBuffer >= .005 ? ' · 当前比起点多 ' + money.format(buffer - initialBuffer) + ' USD' : '');
   byId('live-scale').hidden = progress === null;
   byId('live-progress-card').classList.toggle('breach', breach);
   if (progress !== null) {
@@ -921,11 +1363,14 @@ function renderLive(data) {
     byId('live-meter').setAttribute('aria-valuetext', label);
   }
   byId('live-funding').dataset.hit = String(hit);
-  byId('live-gap-label').textContent = hit ? (breach ? '已触及强平线 · 距入金线的缺口' : '已到入金线 · 缓冲缺口') : '距入金线的缓冲';
-  const distance = Math.abs(gap);
+  byId('live-gap-label').textContent = gap === null ? '入金线未设置' : hit ?
+    (breach ? '已触及强平线 · 距入金线的缺口' : '已到入金线 · 缓冲缺口') : '距入金线的缓冲';
+  const distance = gap === null ? 0 : Math.abs(gap);
   const gapText = distance > 0 && distance < .005 ? '<0.01' : money.format(distance);
-  byId('live-gap').textContent = rows.length ? gapText : '—';
-  byId('live-equity-line').textContent = rows.length ? '按当前维保，入金线对应的账户权益为 ' + money.format(mm + fundingBuffer) + ' USD。' : '当前无未平仓合约。';
+  byId('live-threshold').textContent = fundingBuffer === null ? '—' : money.format(fundingBuffer);
+  byId('live-gap').textContent = rows.length && gap !== null ? gapText : '—';
+  byId('live-equity-line').textContent = !rows.length ? '当前无未平仓合约。' : gap === null ?
+    '在「风险设置」中填写入金线。' : '按当前维保，入金线对应的账户权益为 ' + money.format(mm + fundingBuffer) + ' USD。';
   if (table.children.length !== rows.length || rows.some((row, index) => row !== table.children[index])) {
     table.replaceChildren(...rows);
   }
@@ -1043,7 +1488,7 @@ async function requestRecords(path, view, signal) {
 
 function createRecordLoader(view, render) {
   const cache = new Map();
-  let active, controller, timer;
+  let active, controller, timer, paused = false;
 
   function cancel() {
     clearTimeout(timer);
@@ -1051,69 +1496,82 @@ function createRecordLoader(view, render) {
     active = null;
   }
 
-  function load(symbol, period, force = false) {
-    const query = new URLSearchParams({period});
+  function load(symbol, period, force = false, options = {}) {
+    const {sync = true, ...params} = options;
+    const query = new URLSearchParams({period, ...params});
     if (symbol) query.set('symbol', symbol);
+    else query.delete('symbol');
     const key = query.toString();
     if (key === active?.key) {
-      if (force) active.read(true);
-      return force;
+      if (force || (sync && view !== 'orders')) read(force, sync);
+      return;
     }
     cancel();
     const cached = cache.get(key);
-    const state = active = {data:cached, key, busy:!cached, error:'', fromCache:Boolean(cached)};
-    state.read = read;
+    const state = active = {data:cached, key, busy:!cached, error:''};
     render(state);
-    if (force || !cached || cached.pending || cached.stale || cached.error) read(force);
-    return true;
+    if (force || !cached || cached.pending || cached.stale || cached.error || (view !== 'orders' && sync)) read(force, sync);
+    else if (cached) read(false, false);
+  }
 
-    async function read(refresh = false) {
-      clearTimeout(timer);
-      if (state.inFlight) {
-        state.queued = true;
-        state.forceQueued ||= refresh;
-        return;
-      }
-      const request = controller = new AbortController();
-      state.inFlight = true;
-      if (refresh && !state.busy) {
-        state.busy = true;
-        render(state);
-      }
-      try {
-        const data = await requestRecords('/api/' + view + '?' + key + (refresh ? '&refresh=1' : ''), view, request.signal);
-        if (active !== state) return;
-        state.data = data;
-        state.fromCache = false;
-        state.busy = Boolean(data.pending);
-        state.error = data.error || '';
-        cache.delete(key);
-        cache.set(key, data);
-        if (cache.size > 12) cache.delete(cache.keys().next().value);
-      } catch (error) {
-        if (active !== state) return;
-        state.busy = false;
-        state.error = error.message;
-      } finally {
-        state.inFlight = false;
-      }
+  async function read(refresh = false, sync = false) {
+    if (paused || !active) return;
+    const state = active, key = state.key;
+    clearTimeout(timer);
+    if (state.inFlight) {
+      state.queued = true;
+      state.forceQueued ||= refresh;
+      state.syncQueued ||= sync;
+      return;
+    }
+    const request = controller = new AbortController();
+    state.inFlight = true;
+    if (refresh && !state.busy) {
+      state.busy = true;
       render(state);
-      if (state.queued) {
-        const refreshQueued = state.forceQueued;
-        state.queued = state.forceQueued = false;
-        read(refreshQueued);
-      } else if (state.busy) {
-        timer = setTimeout(read, 3000);
-      }
+    }
+    try {
+      const mode = refresh ? '&refresh=1' : !sync && view !== 'orders' ? '&sync=0' : '';
+      const data = await requestRecords('/api/' + view + '?' + key + mode, view, request.signal);
+      if (active !== state) return;
+      state.data = data;
+      state.busy = Boolean(data.pending);
+      state.error = data.error || '';
+      cache.delete(key);
+      cache.set(key, data);
+      if (cache.size > 12) cache.delete(cache.keys().next().value);
+    } catch (error) {
+      if (active !== state) return;
+      state.busy = false;
+      state.error = error.message;
+    } finally {
+      state.inFlight = false;
+    }
+    render(state);
+    if (state.queued) {
+      const refreshQueued = state.forceQueued, syncQueued = state.syncQueued;
+      state.queued = state.forceQueued = state.syncQueued = false;
+      read(refreshQueued, syncQueued);
+    } else if (!paused && state.busy) {
+      timer = setTimeout(read, 3000);
     }
   }
 
   function revalidate() {
     for (const key of cache.keys()) if (key !== active?.key) cache.delete(key);
-    active?.read();
+    read();
   }
 
-  return {load, cancel, revalidate};
+  function pause() {
+    paused = true;
+    clearTimeout(timer);
+  }
+
+  function resume() {
+    paused = false;
+  }
+
+  return {load, cancel, revalidate, pause, resume};
 }
 
 const orderNumericFields = new Set(['price', 'triggerPrice', 'amount', 'origQty', 'executedQty']);
@@ -1211,6 +1669,11 @@ function bindRecordColumns(view, matchesFilter, compareField, render) {
   return {
     get filtered() { return filters.size > 0; },
     get changed() { return filters.size > 0 || sortKey !== 'time' || sortDirection !== -1; },
+    params() {
+      const options = {sort:sortKey, order:sortDirection < 0 ? 'desc' : 'asc'};
+      for (const [field, query] of filters) options['filter.' + field] = query;
+      return options;
+    },
     matches(row) {
       for (const [field, query] of filters) {
         if (!matchesFilter(row, field, query)) return false;
@@ -1533,143 +1996,542 @@ function renderTradeRows(rows) {
   return fragment;
 }
 
+function bindPagination(view, navigate) {
+  const box = byId(view + '-pages');
+  const prev = byId(view + '-prev'), next = byId(view + '-next');
+  let current = 1;
+  prev.addEventListener('click', () => navigate(current - 1));
+  next.addEventListener('click', () => navigate(current + 1));
+  return page => {
+    current = page?.page ?? 1;
+    const pages = page?.pages ?? 1;
+    box.hidden = pages <= 1;
+    prev.disabled = current <= 1;
+    next.disabled = current >= pages;
+    byId(view + '-page-number').textContent = current + ' / ' + pages + ' 页';
+  };
+}
+
+function renderTradeCoverage(view, data) {
+  const details = byId(view + '-coverage');
+  details.hidden = !data;
+  if (!data) return;
+  const summary = details.querySelector('summary');
+  const content = details.querySelector('div');
+  const ranges = data.coveredRanges || [], gaps = data.missingRanges || [];
+  const scope = data.symbol || '已发现的 ' + (data.symbolCount ?? 0) + ' 个合约';
+  const checked = data.source === 'gateway';
+  const state = !checked ? '本机临时缓存' : !ranges.length ? '尚无已核对区间' : gaps.length ? '部分覆盖' : '已覆盖核对时段';
+  const headline = '历史覆盖 · ' + state + ' · 最新成交 ' + displayTime(data.latestTradeAt);
+  const signature = JSON.stringify([headline, scope, data.from, data.checkedThrough, ranges, gaps]);
+  if (details.dataset.coverage === signature) return;
+  details.dataset.coverage = signature;
+  summary.textContent = headline;
+  const fragment = document.createDocumentFragment();
+  const note = document.createElement('p');
+  note.textContent = checked && data.checkedThrough ? scope + ' · 核对时段 ' + displayTime(data.from) + ' 至 ' +
+    displayTime(data.checkedThrough) + '（北京时间，最近数秒留给成交入库）' : '启动本机网关可核对持久化历史覆盖。';
+  fragment.append(note);
+  for (const [label, intervals] of [['已覆盖', ranges], ['待补查', gaps]]) {
+    if (!intervals.length) continue;
+    const list = document.createElement('ul');
+    for (const [first, last] of intervals) {
+      const item = document.createElement('li');
+      item.textContent = label + ' ' + displayTime(first) + ' 至 ' + displayTime(last);
+      list.append(item);
+    }
+    fragment.append(list);
+  }
+  content.replaceChildren(fragment);
+}
+
+function tradeSource(view, data, busy, error) {
+  const stale = Boolean(error || data?.stale || data?.truncated);
+  const status = busy ? (data?.pending ? '补齐历史中' : '读取中') : stale ? (data ? '显示已有记录' : '读取失败')
+    : data?.history === 'cached' ? '读取本机缓存' : data?.missingRanges?.length ? '历史待补查' : '已读取';
+  byId(view + '-error').textContent = error || '';
+  setSource(view, {name:recordsSource(data, '本机网关'), busy, status,
+    state:busy ? 'loading' : stale ? 'stale' : 'ok', asOf:data?.latestTradeAt, timeLabel:'最新成交'});
+}
+
 function startTrades() {
   const period = byId('trades-period');
   const reset = byId('trades-reset-view');
   const sideInputs = [...byId('trades-board').querySelectorAll('input[name=trades-side]')];
-  const columns = bindRecordColumns('trades', tradeMatchesFilter, compareTradeField, renderResults);
-  const pills = bindSymbolPills(byId('trades-symbol-pills'), '所选时间范围内已读取的成交笔数', selectSymbol);
+  const columns = bindRecordColumns('trades', tradeMatchesFilter, compareTradeField, debounceQuery);
+  const pills = bindSymbolPills(byId('trades-symbol-pills'), '所选时间范围内已读取的成交笔数', symbol => selectSymbol(symbol));
   const resetHistorySearch = bindHistorySearch('trades', symbol => selectSymbol(symbol, true));
-  let selectedSymbol = '', direction = 'all', searchingHistory = false;
-  let aggregate = {}, history = {};
+  const setPage = bindPagination('trades', page => { currentPage = page; updateQuery(); });
+  let selectedSymbol = '', direction = 'all', searchHistory = false, currentPage = 1, timer;
+  let active = false;
 
   function selectSymbol(symbol, search = false) {
     selectedSymbol = symbol;
-    searchingHistory = search;
-    updateQuery();
+    searchHistory = search;
+    currentPage = 1;
+    updateQuery({sync:search});
   }
 
-  function currentQuery() {
-    return searchingHistory ? history : aggregate;
+  function debounceQuery() {
+    clearTimeout(timer);
+    currentPage = 1;
+    timer = setTimeout(() => updateQuery(), 180);
   }
 
-  function resultData() {
-    const {data} = currentQuery();
-    return data?.period === period.value ? data : aggregate.data;
-  }
-
-  function renderResults() {
-    const query = currentQuery();
-    const data = resultData();
-    const rows = data?.trades || [];
-    const matches = rows.filter(trade => (!selectedSymbol || trade.symbol === selectedSymbol) &&
-      (direction === 'all' || trade.side === direction) && columns.matches(trade));
-    matches.sort(columns.compare);
+  const loader = createRecordLoader('trades', ({data, busy, error, key}) => {
+    let matches = data?.trades || [], page = data?.pagination;
+    if (data && !page) {
+      // 独立 REST 模式仍按整份内存缓存筛选，再分页展示。
+      matches = matches.filter(trade => (!selectedSymbol || trade.symbol === selectedSymbol) &&
+        (direction === 'all' || trade.side === direction) && columns.matches(trade)).sort(columns.compare);
+      const total = matches.length, limit = 50, pages = Math.max(1, Math.ceil(total / limit));
+      page = {page:Math.min(currentPage, pages), pages, total};
+      matches = matches.slice((page.page - 1) * limit, page.page * limit);
+    }
+    if (page) currentPage = page.page;
+    setPage(page);
+    if (data || !selectedSymbol) pills.render(data?.symbols || [], data ? '暂无已读取成交' : error ? '暂时无法读取' : '正在读取');
     byId('trades-rows').replaceChildren(renderTradeRows(matches));
     byId('trades-table-wrap').hidden = matches.length === 0;
-
     const dirty = Boolean(selectedSymbol || direction !== 'all' || period.value !== '3month' || columns.changed);
     reset.hidden = !dirty;
     byId('trades-result').hidden = !data && !dirty;
     byId('trades-result-symbol').textContent = selectedSymbol || '全部合约';
-    byId('trades-count').textContent = data ? '显示 ' + matches.length + ' 笔' : '';
-
+    byId('trades-count').textContent = page ? '共 ' + page.total + ' 笔' : '';
     let empty = '';
     if (!matches.length) {
-      if (query.busy) empty = query.data?.pending ? '正在补齐成交历史…' : '正在读取成交…';
-      else if (query.error || !data || data.stale || data.truncated) empty = '暂未读到成交记录';
+      if (busy) empty = data?.pending ? '正在补齐成交历史…' : '正在读取成交…';
+      else if (error || !data || data.stale || data.truncated || data.missingRanges?.length) empty = '已读取区间暂未查到成交';
       else if (columns.filtered || direction !== 'all') empty = '没有符合筛选条件的成交';
       else empty = data.history === 'cached' ? '所选范围内暂无已缓存的成交' : '所选范围内没有成交记录';
     }
     byId('trades-empty').textContent = empty;
     byId('trades-empty').hidden = !empty;
-    const note = data?.history === 'cached' ? '启动本机网关后可补齐全部合约的成交。'
-      : data?.truncated && !query.error ? '部分成交达到币安查询上限。' : '';
-    byId('trades-note').textContent = note;
-    byId('trades-note').hidden = !note;
-  }
-
-  function updateFeedback() {
-    const {data, busy, error} = currentQuery();
-    const shown = resultData();
-    const stale = Boolean(error || shown?.stale || shown?.truncated);
-    const cacheOnly = shown?.history === 'cached';
-    const historyDelayed = shown?.streamConnected && (shown.history === 'error' || shown.truncated);
-    const status = busy ? (data?.pending ? '补齐历史中' : '刷新中')
-      : historyDelayed ? '历史补查延迟' : stale ? (shown ? '显示已有记录' : '读取失败')
-      : cacheOnly ? '缓存已读取' : '已更新';
-    byId('trades-error').textContent = error || '';
-    const name = cacheOnly ? '本机缓存' : recordsSource(shown, '成交数据');
-    setSource('trades', {name, busy, status, state:busy ? 'loading' : stale ? 'stale' : 'ok',
-      asOf:shown?.asOf, timeLabel:cacheOnly ? '缓存读取于' : '上次更新'});
-  }
-
-  function renderQuery() {
-    renderResults();
-    updateFeedback();
-  }
-
-  const aggregateLoader = createRecordLoader('trades', state => {
-    aggregate = state;
-    const {data, error} = state;
-    if (data) pills.render(data.symbols, data.pending ? '正在补齐成交历史' : '暂无已读取成交');
-    else pills.render([], error ? '暂时无法读取' : '正在读取');
-    renderQuery();
-  });
-
-  const historyLoader = createRecordLoader('trades', state => {
-    history = state;
-    if (state.data?.source === 'rest' && !state.fromCache && !state.busy && !state.error) {
-      aggregateLoader.revalidate();
-    }
-    renderQuery();
-  });
-
-  function updateQuery(force = false) {
     pills.select(selectedSymbol);
-    if (force && selectedSymbol && aggregate.data?.source === 'rest') searchingHistory = true;
-    if (!searchingHistory) {
-      historyLoader.cancel();
-      history = {};
-    }
-    // 气泡筛选共用当前时间范围的全合约成交快照。
-    const changed = aggregateLoader.load('', period.value, force && !searchingHistory);
-    const searched = searchingHistory && historyLoader.load(selectedSymbol, period.value, force);
-    if (!changed && !searched) renderQuery();
+    renderTradeCoverage('trades', data);
+    tradeSource('trades', data, busy, error);
+    if (page && page.page !== Number(new URLSearchParams(key).get('page'))) queueMicrotask(() => updateQuery());
+  });
+
+  function updateQuery({force = false, sync = false} = {}) {
+    clearTimeout(timer);
+    pills.select(selectedSymbol);
+    loader.load(selectedSymbol, period.value, force,
+      {page:currentPage, limit:50, side:direction, ...columns.params(), sync});
   }
 
   for (const input of sideInputs) {
-    input.checked = input.value === direction;
     input.addEventListener('change', () => {
       direction = input.value;
-      renderResults();
+      currentPage = 1;
+      updateQuery();
     });
   }
   reset.addEventListener('click', () => {
     selectedSymbol = '';
-    searchingHistory = false;
+    searchHistory = false;
     direction = 'all';
+    currentPage = 1;
     period.value = '3month';
     columns.reset();
     resetHistorySearch();
     for (const input of sideInputs) input.checked = input.value === direction;
-    updateQuery();
+    updateQuery({sync:true});
     sideInputs[0].focus();
   });
-  period.addEventListener('change', () => updateQuery());
-  period.value = '3month';
-  setSource('trades', {refresh:() => updateQuery(true)});
-  return () => {
-    if (aggregate.key) {
-      aggregateLoader.revalidate();
-      if (searchingHistory) historyLoader.revalidate();
-    } else updateQuery();
+  period.addEventListener('change', () => {
+    currentPage = 1;
+    updateQuery({sync:searchHistory || !selectedSymbol});
+  });
+  setSource('trades', {refresh:() => updateQuery({force:true, sync:true})});
+  return {
+    activate() {
+      active = true;
+      loader.resume();
+      updateQuery({sync:true});
+    },
+    deactivate() { active = false; loader.pause(); },
+    revalidate() { if (active) loader.revalidate(); },
+  };
+}
+
+function reviewAxisTicks(values, count) {
+  if (!values.length) return [0, 1];
+  let minimum = values[0], maximum = values[0];
+  for (const value of values.slice(1)) { minimum = Math.min(minimum, value); maximum = Math.max(maximum, value); }
+  if (minimum === maximum) {
+    const padding = Math.max(Math.abs(minimum) * .015, 1e-8);
+    minimum -= padding;
+    maximum += padding;
+  }
+  const padding = Math.max((maximum - minimum) * .08, Math.abs(minimum) * .015, 1e-8);
+  const low = minimum >= 0 ? Math.max(0, minimum - padding) : minimum - padding;
+  const high = maximum + padding;
+  const rawStep = (high - low) / count;
+  const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+  const multiplier = [1, 2, 2.5, 5, 10].find(value => value * magnitude >= rawStep);
+  const step = multiplier * magnitude;
+  const first = Math.floor(low / step), last = Math.ceil(high / step);
+  return Array.from({length:last - first + 1}, (_, index) => (first + index) * step);
+}
+
+function layoutReviewMarks(marks, selected, top, bottom) {
+  const spacing = 20;
+  const key = (x, y) => x + ':' + y;
+  const counts = new Map();
+  const anchors = new Map();
+  for (const mark of marks) {
+    const anchor = key(Math.round(mark.x), Math.round(mark.y));
+    anchors.set(mark, anchor);
+    counts.set(anchor, (counts.get(anchor) ?? 0) + 1);
+  }
+  const cells = new Map(), placed = [];
+  const ordered = [marks[selected], ...marks.filter(mark => mark.index !== selected)].filter(Boolean);
+  for (const mark of ordered) {
+    const direction = mark.side === 'BUY' ? -1 : 1;
+    const shared = counts.get(anchors.get(mark)) > 1;
+    const offsets = shared ? [10, -10, 30, -30, 50, -50, 0] : [0, 20, -20, 40, -40, 60, -60];
+    const column = Math.floor(mark.x / spacing);
+    for (const offset of offsets) {
+      const y = Math.max(top + 9, Math.min(bottom - 9, mark.y + direction * offset));
+      const row = Math.floor(y / spacing);
+      let overlaps = false;
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          const neighbors = cells.get(key(column + dx, row + dy));
+          if (neighbors?.some(other => (mark.x - other.x) ** 2 + (y - other.displayY) ** 2 < spacing ** 2)) overlaps = true;
+        }
+      }
+      if (overlaps) continue;
+      const point = {...mark, displayY:y};
+      const cell = key(column, row);
+      if (!cells.has(cell)) cells.set(cell, []);
+      cells.get(cell).push(point);
+      placed.push(point);
+      break;
+    }
+  }
+  return placed;
+}
+
+function reviewPosition(positions, symbol) {
+  return positions.reduce((total, row) => total + (row.symbol === symbol ? parseFloat(row.qty) : 0), 0);
+}
+
+function buildReviewModel(data) {
+  const fills = (data.trades ?? []).map(row => ({
+    ...row, timeMs:Number(row.timeMs), price:Number(row.price), quantity:Number(row.qty),
+  })).filter(row => row.timeMs > 0 && Number.isFinite(row.timeMs) && row.price > 0 && Number.isFinite(row.price) &&
+    row.quantity > 0 && Number.isFinite(row.quantity) && (row.side === 'BUY' || row.side === 'SELL'))
+    .sort((a, b) => a.timeMs - b.timeMs || recordCollator.compare(a.id, b.id));
+  const quote = ['USDT', 'USDC', 'BUSD', 'FDUSD', 'TUSD', 'USDP'].find(asset => data.symbol.endsWith(asset)) || '';
+  const base = quote ? data.symbol.slice(0, -quote.length) : '张';
+  const start = Date.parse(data.from), end = data.toMs ?? Date.parse(data.to);
+  const anchor = typeof data.positionAsOf === 'number' ? data.positionAsOf : Date.parse(data.positionAsOf);
+  const current = reviewPosition(data.positions ?? [], data.symbol);
+  const positionAvailable = data.historyComplete && !data.positionStale && fills.length === data.count &&
+    Number.isFinite(current) && start <= anchor && anchor <= end;
+  const delta = row => row.side === 'BUY' ? row.quantity : -row.quantity;
+  const baseline = positionAvailable ? current - fills.reduce((sum, row) => sum + (row.timeMs <= anchor ? delta(row) : 0), 0) : null;
+  const orders = new Map(), steps = [];
+  let running = baseline;
+  for (const fill of fills) {
+    const key = /^[0-9]+$/.test(fill.orderId) ? 'order:' + fill.orderId + ':' + fill.side : 'trade:' + fill.id;
+    const order = orders.get(key) ?? {key, side:fill.side, quantity:0, value:0, before:running};
+    order.quantity += fill.quantity;
+    order.value += fill.quantity * fill.price;
+    order.timeMs = fill.timeMs;
+    if (positionAvailable) {
+      running += delta(fill);
+      order.after = running;
+      steps.push({timeMs:fill.timeMs, quantity:running});
+    }
+    // 最后一笔成交决定订单标记的时间和排序。
+    orders.delete(key);
+    orders.set(key, order);
+  }
+  const trades = Array.from(orders.values(), order => ({...order, price:order.value / order.quantity}));
+  return {trades, steps, baseline, positionAvailable, base, quote, start, end};
+}
+
+function drawReviewChart(container, model, selected, selectTrade) {
+  const width = Math.floor(container.getBoundingClientRect().width);
+  if (width < 190) return 0;
+  const {trades, steps, base, quote, positionAvailable, baseline, start, end} = model;
+  const add = (parent, tag, attributes, value) => {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [name, setting] of Object.entries(attributes)) node.setAttribute(name, setting);
+    if (value !== undefined) node.textContent = value;
+    parent.append(node);
+    return node;
+  };
+  const left = 66, right = width - 17, priceTop = 35, priceBottom = 242;
+  const positionTop = 302, positionBottom = 385, height = 422;
+  const x = stamp => left + (stamp - start) / (end - start || 1) * (right - left);
+  const priceTicks = reviewAxisTicks(trades.map(trade => trade.price), width < 420 ? 4 : 5);
+  const positionTicks = reviewAxisTicks(positionAvailable ? [baseline, ...steps.map(row => row.quantity)] : [], 3);
+  const scale = (value, ticks, top, bottom) => bottom -
+    (value - ticks[0]) / (ticks.at(-1) - ticks[0] || 1) * (bottom - top);
+  const priceY = value => scale(value, priceTicks, priceTop, priceBottom);
+  const positionY = value => scale(value, positionTicks, positionTop, positionBottom);
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('width', width);
+  svg.setAttribute('height', height);
+  svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+  svg.setAttribute('role', 'group');
+  svg.setAttribute('aria-label', '成交价格和净持仓，共用北京时间轴');
+  const focused = container.contains(document.activeElement);
+  container.replaceChildren(svg);
+  add(svg, 'text', {x:left, y:18}, quote ? '成交价（' + quote + '）' : '成交价');
+  add(svg, 'text', {x:left, y:282}, '净持仓（' + base + '）');
+  const axis = {class:'axis', 'font-size':11};
+  for (const [ticks, scaleY, formatter] of [[trades.length ? priceTicks : [], priceY, priceFormat],
+                                         [positionAvailable ? positionTicks : [], positionY, recordAmount]]) {
+    for (const value of ticks) {
+      const point = scaleY(value);
+      add(svg, 'line', {class:'guide', x1:left, x2:right, y1:point, y2:point});
+      const label = formatter.format(value);
+      add(svg, 'text', {...axis, x:left - 8, y:point + 4, 'text-anchor':'end'}, label.length > 10 ? value.toPrecision(4) : label);
+    }
+  }
+  if (!trades.length) add(svg, 'text', {...axis, x:left, y:priceTop + 25}, '所选范围内暂无成交');
+  if (!positionAvailable) add(svg, 'text', {...axis, x:left, y:positionTop + 24}, '净持仓待核对');
+  const dayMs = 86_400_000, offset = 8 * 3_600_000;
+  const intervalDays = (end - start) / dayMs / Math.max(2, Math.floor((right - left) / 90));
+  const tickDays = [1, 2, 3, 5, 7, 10, 14, 21, 30, 45].find(value => value >= intervalDays) ?? 45;
+  const firstMidnight = Math.ceil((start + offset) / dayMs) * dayMs - offset;
+  for (let stamp = firstMidnight; stamp <= end; stamp += tickDays * dayMs) {
+    const point = x(stamp);
+    if (trades.length) add(svg, 'line', {class:'guide', x1:point, x2:point, y1:priceTop, y2:priceBottom});
+    if (positionAvailable) add(svg, 'line', {class:'guide', x1:point, x2:point, y1:positionTop, y2:positionBottom});
+    const dateLabel = beijing.format(stamp);
+    add(svg, 'text', {...axis, x:point, y:406, 'text-anchor':point > right - 24 ? 'end' : 'middle'}, width < 550 ? dateLabel.slice(5, 10) : dateLabel.slice(0, 10));
+  }
+  let positionHover;
+  if (positionAvailable) {
+    const segments = steps.map(row => ' H ' + x(row.timeMs) + ' V ' + positionY(row.quantity)).join('');
+    add(svg, 'path', {class:'position-path', d:'M ' + left + ' ' + positionY(baseline) + segments + ' H ' + right});
+    const hitArea = add(svg, 'rect', {x:left, y:positionTop, width:right - left, height:positionBottom - positionTop,
+      fill:'transparent', 'pointer-events':'all'});
+    const hover = positionHover = add(svg, 'g', {class:'position-hover', hidden:''});
+    const guide = add(hover, 'line', {x1:left, x2:left, y1:positionTop, y2:positionBottom});
+    const marker = add(hover, 'circle', {cx:left, cy:positionY(baseline), r:5});
+    const tooltipWidth = Math.min(230, width - 16);
+    const tooltip = add(hover, 'rect', {x:8, y:positionTop + 5, width:tooltipWidth, height:38, rx:4});
+    const timeLabel = add(hover, 'text', {x:15, y:positionTop + 19, 'font-size':10});
+    const positionLabel = add(hover, 'text', {x:15, y:positionTop + 34, 'font-size':11, 'font-weight':650});
+    hitArea.addEventListener('pointermove', event => {
+      const bounds = svg.getBoundingClientRect();
+      const point = (event.clientX - bounds.left) * width / bounds.width;
+      const fraction = Math.max(0, Math.min(1, (point - left) / (right - left)));
+      const timeMs = Math.round(start + fraction * (end - start));
+      let low = 0, high = steps.length;
+      while (low < high) {
+        const middle = (low + high) >>> 1;
+        if (steps[middle].timeMs <= timeMs) low = middle + 1;
+        else high = middle;
+      }
+      const quantity = low ? steps[low - 1].quantity : baseline;
+      const pointX = x(timeMs), pointY = positionY(quantity);
+      guide.setAttribute('x1', String(pointX));
+      guide.setAttribute('x2', String(pointX));
+      marker.setAttribute('cx', String(pointX));
+      marker.setAttribute('cy', String(pointY));
+      const labelX = Math.max(8, Math.min(width - tooltipWidth - 8, pointX - tooltipWidth / 2));
+      tooltip.setAttribute('x', String(labelX));
+      timeLabel.setAttribute('x', String(labelX + 7));
+      positionLabel.setAttribute('x', String(labelX + 7));
+      timeLabel.textContent = displayTime(timeMs) + ' 北京时间';
+      positionLabel.textContent = '净持仓 ' + recordAmount.format(Number(quantity.toFixed(8)) || 0) + ' ' + base;
+      hover.removeAttribute('hidden');
+    });
+    hitArea.addEventListener('pointerleave', () => hover.setAttribute('hidden', ''));
+  }
+  const trade = trades[selected];
+  if (trade) {
+    const anchorX = x(trade.timeMs), anchorY = priceY(trade.price);
+    add(svg, 'line', {class:'crosshair', x1:anchorX, x2:anchorX, y1:priceTop, y2:positionAvailable ? positionBottom : priceBottom});
+    add(svg, 'line', {class:'crosshair', x1:left, x2:right, y1:anchorY, y2:anchorY});
+    if (positionAvailable) add(svg, 'circle', {class:'selected-anchor', cx:anchorX, cy:positionY(trade.after), r:4});
+  }
+  if (positionHover) svg.append(positionHover);
+  const marks = trades.map((row, index) => ({...row, index, x:x(row.timeMs), y:priceY(row.price)}));
+  let visible = layoutReviewMarks(marks, -1, priceTop, priceBottom);
+  if (trade && !visible.some(mark => mark.index === selected)) {
+    visible = layoutReviewMarks(marks, selected, priceTop, priceBottom);
+  }
+  const maxQuantity = trades.reduce((largest, trade) => Math.max(largest, trade.quantity), 0);
+  for (const mark of visible) {
+    if (Math.abs(mark.displayY - mark.y) > 0.5) {
+      add(svg, 'line', {class:'trade-leader', x1:mark.x, x2:mark.x, y1:mark.y, y2:mark.displayY});
+    }
+  }
+  const occupied = visible.map(mark => ({left:mark.x - 9, right:mark.x + 9, top:mark.displayY - 9, bottom:mark.displayY + 9}));
+  for (const mark of visible) {
+    const buy = mark.side === 'BUY', y = mark.displayY;
+    const radius = 4.5 + Math.sqrt(mark.quantity / maxQuantity) * 2.5;
+    const cap = y + (buy ? 1 : -1) * radius * .75;
+    const points = [[mark.x, y + (buy ? -radius : radius)], [mark.x - radius, cap], [mark.x + radius, cap]];
+    const active = mark.index === selected;
+    if (active) {
+      add(svg, 'circle', {class:'selected-anchor', cx:mark.x, cy:mark.y, r:2.5});
+      add(svg, 'circle', {class:'selected-ring', cx:mark.x, cy:y, r:10});
+    }
+    add(svg, 'polygon', {class:'trade ' + sideClass(mark.side), fill:buy ? 'var(--green)' : 'var(--red)', points:points.join(' ')});
+    const detail = displayTime(mark.timeMs) + ' · ' + sideLabel(mark.side) + ' ' + recordAmount.format(mark.quantity) + ' ' + base + ' · ' + priceFormat.format(mark.price) + (quote ? ' ' + quote : '');
+    const hit = add(svg, 'circle', {class:'trade-hit', cx:mark.x, cy:y, r:9, fill:'transparent', role:'button',
+      tabindex:active ? '0' : '-1', 'aria-label':detail, 'data-trade-index':mark.index});
+    add(hit, 'title', {}, detail);
+    hit.addEventListener('click', () => selectTrade(mark.index));
+    hit.addEventListener('keydown', event => {
+      const direction = {ArrowLeft:-1, ArrowUp:-1, ArrowRight:1, ArrowDown:1}[event.key];
+      if (direction || event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        selectTrade((mark.index + (direction ?? 0) + trades.length) % trades.length, true);
+      }
+    });
+    if (active || visible.length <= Math.floor(width / 29)) {
+      const label = add(svg, 'text', {'font-size':11, y:y + 4}, (buy ? '买 ' : '卖 ') + recordAmount.format(mark.quantity));
+      const length = label.getComputedTextLength();
+      const labelX = [mark.x + 12, mark.x - length - 12].find(x => x >= left && x + length <= right &&
+        !occupied.some(box => x < box.right + 2 && x + length > box.left - 2 && y - 6 < box.bottom && y + 6 > box.top));
+      if (labelX === undefined) label.remove();
+      else {
+        label.setAttribute('x', labelX);
+        occupied.push({left:labelX, right:labelX + length, top:y - 6, bottom:y + 6});
+      }
+    }
+  }
+  if (focused) svg.querySelector('.trade-hit[tabindex="0"]')?.focus({preventScroll:true});
+  return trades.length - visible.length;
+}
+
+function startTradeReview() {
+  const period = byId('review-period');
+  const picker = byId('review-trade');
+  const chart = byId('review-chart');
+  const pills = bindSymbolPills(byId('review-symbol-pills'), '所选范围内的逐笔成交数', selectSymbol);
+  bindHistorySearch('review', selectSymbol);
+  let selectedSymbol = '', selected = -1, active = false;
+  let data, model;
+
+  function tradeTime(stamp) {
+    const milliseconds = stamp % 1000;
+    return displayTime(stamp) + (milliseconds ? '.' + String(milliseconds).padStart(3, '0') : '');
+  }
+
+  function renderSelection() {
+    const trade = model?.trades[selected];
+    if (!trade) return;
+    picker.value = String(selected);
+    byId('review-time').dateTime = new Date(trade.timeMs).toISOString();
+    byId('review-time').textContent = tradeTime(trade.timeMs);
+    byId('review-price').textContent = priceFormat.format(trade.price) + (model.quote ? ' ' + model.quote : '');
+    byId('review-quantity').textContent = sideLabel(trade.side) + ' ' + recordAmount.format(trade.quantity) + ' ' + model.base;
+    const positionText = value => recordAmount.format(Number(value.toFixed(8)) || 0);
+    byId('review-position').textContent = model.positionAvailable
+      ? positionText(trade.before) + ' → ' + positionText(trade.after) + ' ' + model.base : '待核对';
+  }
+
+  function draw() {
+    if (!model || chart.hidden) return;
+    const hidden = drawReviewChart(chart, model, selected, selectTrade);
+    const note = byId('review-density');
+    note.hidden = !hidden;
+    note.textContent = hidden ? '成交点较密，可用「查看成交」逐笔定位。' : '';
+  }
+
+  function selectTrade(index, moveFocus = false) {
+    selected = index;
+    renderSelection();
+    draw();
+    if (moveFocus) chart.querySelector('[data-trade-index="' + index + '"]')?.focus({preventScroll:true});
+  }
+
+  function updateModel(incoming) {
+    const picked = data?.symbol === incoming?.symbol ? model?.trades[selected]?.key : null;
+    data = incoming;
+    model = data?.symbol ? buildReviewModel(data) : undefined;
+    const trades = model?.trades ?? [];
+    selected = trades.findIndex(trade => trade.key === picked);
+    if (selected < 0) selected = trades.length - 1;
+    const options = document.createDocumentFragment();
+    for (let index = trades.length - 1; index >= 0; index--) {
+      const trade = trades[index];
+      options.append(new Option(tradeTime(trade.timeMs).slice(5) + ' · ' + sideLabel(trade.side) + ' ' +
+        recordAmount.format(trade.quantity) + ' @ ' + priceFormat.format(trade.price), index));
+    }
+    picker.replaceChildren(options);
+    renderSelection();
+  }
+
+  const loader = createRecordLoader('review', ({data:incoming, busy, error}) => {
+    const changed = incoming !== data;
+    if (changed) updateModel(incoming);
+    if (data || !selectedSymbol) {
+      const symbols = new Map((data?.symbols ?? []).map(item => [item.symbol, item]));
+      for (const row of data?.positions ?? []) {
+        if (!symbols.has(row.symbol)) symbols.set(row.symbol, {symbol:row.symbol, count:0});
+      }
+      if (selectedSymbol && !symbols.has(selectedSymbol)) symbols.set(selectedSymbol, {symbol:selectedSymbol, count:0});
+      pills.render(Array.from(symbols.values()), busy ? '正在读取' : '暂无已读取成交');
+      pills.select(selectedSymbol);
+      const first = data?.latestSymbol || symbols.keys().next().value;
+      if (!selectedSymbol && first) queueMicrotask(() => { if (active && !selectedSymbol) selectSymbol(first); });
+    }
+    const hasTrades = Boolean(model?.trades.length);
+    const showChart = hasTrades || Boolean(model?.positionAvailable);
+    byId('review-result').hidden = !data;
+    byId('review-result-symbol').textContent = selectedSymbol;
+    byId('review-count').textContent = model ? model.trades.length + ' 笔订单 · ' + data.count + ' 笔成交' : '';
+    byId('review-picker').hidden = byId('review-details').hidden = !hasTrades;
+    chart.hidden = byId('review-legend').hidden = !showChart;
+    if (changed && showChart) draw();
+    if (!showChart) byId('review-density').hidden = true;
+    byId('review-range').textContent = (data?.from && data?.to) ?
+      displayTime(data.from).slice(0, 10) + ' 至 ' + displayTime(data.to).slice(0, 10) + ' · 北京时间' : '';
+    let message = '';
+    if (!error) {
+      if (!data && busy) message = '正在读取成交和持仓…';
+      else if (!selectedSymbol) message = '请选择合约，也可查询历史合约。';
+      else if (!model?.positionAvailable && data) message = data.positionError || (data.historyComplete ?
+        '等待当前持仓校准，净持仓曲线待核对。' : '历史成交仍有待核对区间，净持仓曲线暂未显示。');
+    }
+    byId('review-empty').textContent = message;
+    byId('review-empty').hidden = !message;
+    renderTradeCoverage('review', data);
+    tradeSource('review', data, busy, error);
+  });
+
+  function read({force = false, sync = true} = {}) {
+    loader.load(selectedSymbol, period.value, force, {sync});
+  }
+
+  function selectSymbol(symbol) {
+    if (!symbol || selectedSymbol === symbol) return;
+    selectedSymbol = symbol;
+    pills.select(symbol);
+    read();
+  }
+
+  picker.addEventListener('change', () => selectTrade(Number(picker.value)));
+  period.addEventListener('change', () => read());
+  setSource('review', {refresh:() => read({force:true})});
+  new ResizeObserver(draw).observe(chart);
+  return {
+    activate() { active = true; loader.resume(); read(); },
+    deactivate() { active = false; loader.pause(); },
+    revalidate(tradesChanged, live) {
+      if (!active) return;
+      const account = live?.data;
+      const positionChanged = data && live && (!live.ok || Boolean(account.stale || account.reconciling || account.privateConnected === false) !== data.positionStale ||
+        reviewPosition(account.positions ?? [], selectedSymbol) !== reviewPosition(data.positions ?? [], selectedSymbol));
+      if (tradesChanged || positionChanged) loader.revalidate();
+    },
   };
 }
 
 function startLive() {
-  byId('live-threshold').textContent = money.format(fundingBuffer);
-  byId('live-baseline').textContent = '起始缓冲 ' + money.format(initialBuffer) + ' USD';
   let sample, model, quotes = {}, offline = false, error = '';
   let reading = false, busy = false, refreshQueued = false;
   let rendered;
@@ -1699,10 +2561,10 @@ function startLive() {
         }
       }
     }
-    if (data && (rendered?.sample !== sample || markTime !== rendered?.markTime ||
+    if (data && (rendered?.sample !== sample || rendered.settings !== riskSettings || markTime !== rendered?.markTime ||
         markTime && quotes !== rendered?.quotes)) {
       renderLive(data);
-      rendered = {sample, markTime, quotes};
+      rendered = {sample, markTime, quotes, settings:riskSettings};
     }
     byId('live-error').textContent = error || sample?.error || '';
     const status = busy ? '刷新中' : stale ? '更新延迟' : !sample ? '等待读取'
@@ -1768,21 +2630,32 @@ function startLive() {
   }
 
   setSource('live', {name:'本机网关', refresh:() => refresh(true)});
+  window.addEventListener('risk-settings-changed', show);
   return {receive, refresh};
 }
 
-function startUpdates(live, orders, trades) {
-  let cursor = '', retryAt = 0, lost = false;
+function startUpdates(live, orders, tradeChanged, reviewChanged) {
+  let cursor = '', retryAt = 0, lost = false, stopped = false, retryTimer;
+  const controllers = new Set();
   async function listen() {
+    if (stopped) return;
+    const controller = new AbortController();
+    controllers.add(controller);
     try {
-      const update = await requestRecords('/api/updates?cursor=' + encodeURIComponent(cursor), 'updates');
+      const update = await requestRecords('/api/updates?cursor=' + encodeURIComponent(cursor), 'updates', controller.signal);
       cursor = update.cursor;
       live.receive(update.live, update.quotes);
       if (update.changed.includes('orders')) orders();
-      if (update.changed.includes('trades')) trades();
+      const tradesChanged = update.changed.includes('trades');
+      if (tradesChanged) tradeChanged();
+      if (tradesChanged || update.live) reviewChanged(tradesChanged, update.live);
       lost = false;
-      listen();
+      controllers.delete(controller);
+      void listen();
+      return;
     } catch {
+      controllers.delete(controller);
+      if (stopped) return;
       cursor = '';
       if (!lost) live.receive(null, {}, true);
       lost = true;
@@ -1790,12 +2663,18 @@ function startUpdates(live, orders, trades) {
         retryAt = Date.now() + 10000;
         live.refresh();
         orders();
-        trades();
+        tradeChanged();
+        reviewChanged(true);
       }
-      setTimeout(listen, 2000);
     }
+    if (!stopped) retryTimer = setTimeout(listen, 2000);
   }
-  listen();
+  void listen();
+  return () => {
+    stopped = true;
+    clearTimeout(retryTimer);
+    for (const controller of controllers) controller.abort();
+  };
 }
 
 function startScenario() {
@@ -1809,19 +2688,24 @@ function startScenario() {
 }
 
 function startNavigation() {
+  const live = startLive(), orders = startOrders(), trades = startTrades(), review = startTradeReview();
   const boards = new Map([
     ['/scenario', {id:'simulator', link:byId('scenario-link'), title:'全仓保证金 价格试算', start:startScenario}],
     ['/live', {id:'live-board', link:byId('live-link'), title:'实时保证金看板'}],
     ['/orders', {id:'orders-board', link:byId('orders-link'), title:'委托单'}],
-    ['/trades', {id:'trades-board', link:byId('trades-link'), title:'成交明细'}],
+    ['/trades', {id:'trades-board', link:byId('trades-link'), title:'成交明细', records:trades}],
+    ['/review', {id:'review-board', link:byId('review-link'), title:'成交复盘', records:review}],
   ]);
   let current;
-  const live = startLive(), orders = startOrders(), trades = startTrades();
+  let stopUpdates;
 
   function show() {
-    const path = boards.has(location.pathname) ? location.pathname : '/live';
+    const requestedPath = location.pathname;
+    const path = requestedPath === '/stats' ? '/review' : boards.has(requestedPath) ? requestedPath : '/live';
+    if (requestedPath === '/stats') history.replaceState(null, '', path);
     const board = boards.get(path);
     if (current === board) return;
+    current?.records?.deactivate();
     current = board;
     activeView = path.slice(1);
     for (const item of boards.values()) {
@@ -1835,6 +2719,7 @@ function startNavigation() {
       board.started = true;
       board.start?.();
     }
+    board.records?.activate();
     renderSource();
   }
 
@@ -1849,11 +2734,15 @@ function startNavigation() {
   }
   window.addEventListener('popstate', show);
   show();
-  startUpdates(live, orders, trades);
+  stopUpdates = startUpdates(live, orders, () => trades.revalidate(), review.revalidate);
+  window.addEventListener('pagehide', () => {
+    stopUpdates();
+    trades.deactivate();
+    review.deactivate();
+  }, {once:true});
 }
 
-document.documentElement.style.setProperty('--funding-progress', fundingProgress + '%');
-for (const mark of document.querySelectorAll('.funding-mark')) mark.textContent = fundingPercentText + ' 入金线';
+renderRiskSettings();
 if (location.origin === new URL(byId('live-link').href).origin) startNavigation();
 </script>
 </body>

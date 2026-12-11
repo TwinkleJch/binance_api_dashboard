@@ -28,6 +28,9 @@ RECORD_PERIODS = {
     '1month': 30 * 24 * 60 * 60 * 1000,
     '3month': 90 * 24 * 60 * 60 * 1000,
 }
+TRADE_QUERY_KEYS = ('page', 'limit', 'side', 'sort', 'order', 'sync',
+                    'filter.symbol', 'filter.time', 'filter.price', 'filter.quoteQty',
+                    'filter.qty', 'filter.realizedPnl', 'filter.commission', 'filter.orderId')
 HISTORY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000 - 1
 HISTORY_START_GUARD_MS = 60 * 1000
 HISTORY_PAGE_LIMIT = 1000
@@ -292,6 +295,7 @@ def fetch_trades(reader, symbol, period):
         'to': time_text(end),
         'windows': windows,
         'truncated': truncated,
+        'toMs': end,
         'count': len(trades),
         'trades': [normalize_trade(row) for row in trades],
     }
@@ -316,6 +320,8 @@ class GatewayRecords:
             if not isinstance(payload, dict):
                 raise ValueError('gateway response')
             self.seen = True
+            if response.status == 400:
+                return 400, {'error': payload.get('error') or '网关查询参数无效。'}
             if response.status != 200:
                 return 503, {'error': payload.get('error') or '本机网关正在准备数据。'}
             return 200, payload
@@ -369,8 +375,13 @@ class GatewayRecords:
             valuation = scenario_sample(data, balances, reference['tiers'], reference['rates'])
         except (KeyError, TypeError, InvalidOperation):
             valuation = None
+        inputs = reference.get('status')
+        if inputs is None and data['positions']:
+            inputs = {key: {'asOf': None, 'validUntil': None, 'stale': True, 'error': None}
+                      for key in ('rates', 'tiers')}
         return 200, {**data, 'asOfMs': raw['asOf'], 'source': 'gateway', 'valuation': valuation,
                      'marketReady': raw['marketReady'] and valuation is not None, 'marketUntil': raw['marketUntil'],
+                     'referenceStatus': inputs or {},
                      'stale': raw['stale'], 'error': raw['error'], 'reconciling': raw['reconciling'],
                      'privateConnected': raw['privateConnected']}
 
@@ -385,8 +396,11 @@ class GatewayRecords:
         if not scenario or status != 200:
             return status, data
         if data['valuation'] is None:
-            return 503, {'error': '网关正在读取折算价或维持保证金档位。', 'refreshAfterMs': 1500}
-        return 200, {**data['valuation'], 'stale': data['stale'] or data['reconciling'] or not data['privateConnected'],
+            return 503, {'error': '网关正在读取折算价或维持保证金档位。', 'refreshAfterMs': 1500,
+                         'referenceStatus': data['referenceStatus']}
+        account_stale = data['stale'] or data['reconciling'] or not data['privateConnected']
+        return 200, {**data['valuation'], 'referenceStatus': data['referenceStatus'], 'accountStale': account_stale,
+                     'stale': account_stale or any(item['stale'] for item in data['referenceStatus'].values()),
                      'error': data['error'], 'source': 'gateway'}
 
     def read_updates(self, cursor):
@@ -414,6 +428,8 @@ class GatewayRecords:
                                         stale=data['stale'], error=data.get('error'))
 
     def read_history(self, kind, symbol, period, force=False):
+        if kind == 'trades':
+            return self.read_trades(symbol, period, force, options={})
         params = {'period': period}
         if symbol is not None:
             params['symbol'] = symbol
@@ -435,17 +451,6 @@ class GatewayRecords:
             'pending': history['state'] in ('queued', 'loading'),
             'stale': history['state'] == 'error', 'truncated': history['state'] == 'partial',
         }
-        if kind == 'trades':
-            trades = [normalize_trade(row) for row in rows]
-            latest = max((trade['timeMs'] for trade in trades), default=0)
-            latest = max(latest, covered)
-            payload['asOf'] = time_text(latest) if latest else None
-            payload['streamConnected'] = data.get('streamConnected')
-            if payload['streamConnected'] is False:
-                payload['stale'] = True
-                payload['error'] = payload['error'] or data.get('streamError') or '币安用户数据流正在连接。'
-            return 200, {**payload, 'trades': trades, 'count': len(trades), 'symbols': data.get('symbols', [])}
-
         params = {'symbol': symbol} if symbol is not None else {}
         _, open_orders = self._get('/v1/open-orders', **params) or (503, {})
         current = open_orders.get('data')
@@ -464,6 +469,45 @@ class GatewayRecords:
         payload['count'] = sum(len(payload[group + suffix]) for group in ('ordinary', 'conditional')
                                for suffix in ('Open', 'History'))
         return 200, payload
+
+    def trade_stream_since(self):
+        status, payload = self._get('/health') or (503, {})
+        stream = payload.get('stream', {})
+        if status == 200 and stream.get('state') == 'connected':
+            return stream.get('connectedAt')
+        return None
+
+    def read_trades(self, symbol, period, force, options, *, statistics=False):
+        params = {**options, 'period': period}
+        if symbol is not None:
+            params['symbol'] = symbol
+        if force:
+            params['refresh'] = 1
+        endpoint = '/v1/trade-stats' if statistics else '/v1/trades'
+        result = self._get(endpoint, **params)
+        if result is None or result[0] != 200:
+            return result
+        _, data = result
+        history = data['history']
+        coverage = history['coveredRanges']['trade']
+        connected = data.get('streamConnected')
+        payload = {
+            'symbol': symbol, 'period': period, 'source': 'gateway',
+            'from': time_text(data['from']), 'to': time_text(data['to']), 'toMs': data['to'],
+            'asOf': time_text(data.get('latestTradeAt')), 'latestTradeAt': time_text(data.get('latestTradeAt')),
+            'coveredRanges': [[time_text(first), time_text(last)] for first, last in coverage],
+            'missingRanges': [[time_text(first), time_text(last)] for first, last in history.get('missingRanges', [])],
+            'missingRangesMs': history.get('missingRanges'),
+            'checkedThrough': time_text(history.get('checkedThrough')), 'symbolCount': history.get('symbolCount'),
+            'history': history['state'], 'error': history.get('error') or (data.get('streamError') if not connected else None),
+            'pending': history['state'] in ('queued', 'loading'), 'streamConnected': connected,
+            'stale': history['state'] == 'error' or connected is False, 'truncated': history['state'] == 'partial',
+            'symbols': data.get('symbols', []),
+        }
+        rows = data['data'] if statistics else [normalize_trade(row) for row in data['data']]
+        if 'pagination' in data:
+            payload['pagination'] = data['pagination']
+        return 200, {**payload, 'groups' if statistics else 'trades': rows, 'count': len(rows)}
 
 
 class AccountFeed:
@@ -615,18 +659,71 @@ class AccountFeed:
             return 503, meta
         return 200, {**self.open_orders, **meta, 'stale': bool(self.open_orders_error)}
 
-    def read_trades(self, symbol, period, force=False):
-        gateway = self.gateway.read_history('trades', symbol, period, force)
+    def read_trades(self, symbol, period, force=False, *, options=None, statistics=False):
+        options = options or {}
+        gateway = self.gateway.read_trades(symbol, period, force, options, statistics=statistics)
         if gateway is not None:
             return gateway
+        if statistics:
+            return 503, {'error': '成交统计使用网关的 SQLite 缓存。请先启动本机网关。'}
         if symbol is None:
             return 200, self._cached_trades(period)
-        status, data = self._read_records('trades', (symbol, period), fetch_trades, force)
+        key = (symbol, period)
+        if not force and options.get('sync') == '0':
+            cached = self.record_cache.get(('trades', *key))
+            if cached is None:
+                return 200, self._cached_trades(period, symbol)
+            status, data = 200, {**cached[1], 'stale': time.monotonic() >= cached[0]}
+        else:
+            status, data = self._read_records('trades', key, fetch_trades, force)
         if status == 200:
-            data = {**data, 'symbols': self._cached_trades(period)['symbols']}
+            latest = max((row['timeMs'] for row in data['trades']), default=None)
+            data = {**data, 'latestTradeAt': time_text(latest), 'symbols': self._cached_trades(period)['symbols']}
         return status, data
 
-    def _cached_trades(self, period):
+    def read_review(self, symbol, period, force=False, *, sync=True):
+        # 先读持仓锚点，再取成交区间，避免用成交列表之后的持仓回推。
+        position_status, live = self.read()
+        sampled = live.get('positions') if position_status == 200 else None
+        positions = [{'symbol': row['symbol'], 'qty': row['qty']} for row in sampled or ()]
+        position_stale = (sampled is None or live.get('stale') or live.get('reconciling')
+                          or live.get('privateConnected') is False)
+        options = {'sync': '1' if sync else '0'}
+        if symbol is None:
+            options.update(page='1', limit='1')
+        status, trades = self.read_trades(symbol, period, force, options=options)
+        if status != 200:
+            return status, trades
+
+        rows = trades['trades']
+        history_complete = False
+        if symbol and not trades.get('stale') and not trades.get('truncated'):
+            if trades['source'] == 'gateway':
+                gaps = trades.get('missingRangesMs')
+                history_complete = gaps == []
+                if gaps and not position_stale and trades.get('streamConnected'):
+                    # 连续的用户数据流补足最近一次 REST 核对之后的区间。
+                    since = self.gateway.trade_stream_since()
+                    history_complete = since is not None and all(first >= since for first, _ in gaps)
+            else:
+                history_complete = trades.get('history') != 'cached'
+
+        payload = {key: value for key, value in trades.items()
+                   if key not in ('trades', 'pagination', 'missingRangesMs')}
+        if symbol:
+            fields = ('id', 'orderId', 'side', 'price', 'qty', 'timeMs')
+            payload['trades'] = [{field: row[field] for field in fields} for row in rows]
+        else:
+            newest = max(rows, key=lambda row: row['timeMs'], default=None)
+            payload['latestSymbol'] = newest['symbol'] if newest else None
+            payload['count'] = trades.get('pagination', {}).get('total', len(rows))
+
+        position_at = (live.get('asOfMs') or live.get('asOf')) if sampled is not None else None
+        return 200, {**payload, 'historyComplete': history_complete, 'positions': positions,
+                     'positionAsOf': position_at, 'positionStale': bool(position_stale),
+                     'positionError': live.get('error') if position_status != 200 else None}
+
+    def _cached_trades(self, period, symbol=None):
         end = time.time_ns() // 1_000_000
         start = end - RECORD_PERIODS[period] + 1
         rows = {}
@@ -639,9 +736,12 @@ class AccountFeed:
         counts = Counter(symbol for symbol, _ in rows)
         symbols = [{'symbol': symbol, 'count': counts[symbol]}
                    for symbol in sorted(counts, key=lambda symbol: (-counts[symbol], symbol))]
-        return {'symbol': None, 'period': period, 'source': 'rest', 'history': 'cached',
+        selected = list(rows.values()) if symbol is None else [row for row in rows.values() if row['symbol'] == symbol]
+        latest = max((row['timeMs'] for row in selected), default=None)
+        return {'symbol': symbol, 'period': period, 'source': 'rest', 'history': 'cached',
                 'from': time_text(start), 'to': time_text(end), 'asOf': time_text(end),
-                'trades': list(rows.values()), 'count': len(rows), 'symbols': symbols}
+                'latestTradeAt': time_text(latest),
+                'trades': selected, 'count': len(selected), 'symbols': symbols}
 
     def _read_records(self, kind, key, fetch, force=False):
         cache_key = (kind, *key)
@@ -702,12 +802,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if self.headers.get('Host') != f'{HOST}:{self.server.server_port}':
             return self.reply(403, 'text/plain', b'Forbidden')
         path = urlsplit(self.path).path
-        if path in ('/', '/live', '/scenario', '/orders', '/trades'):
+        if path in ('/', '/live', '/scenario', '/orders', '/trades', '/stats', '/review'):
             return self.reply(200, 'text/html; charset=utf-8', PAGE.read_bytes())
         if path in ('/favicon.ico', '/' + ICON.name):
             return self.reply(200, 'image/png', ICON.read_bytes())
         order_paths = ('/api/symbols', '/api/order-symbols', '/api/open-orders', '/api/orders')
-        views = {'/api/account': 'live', '/api/scenario': 'scenario', '/api/trades': 'trades', '/api/updates': 'updates'}
+        views = {'/api/account': 'live', '/api/scenario': 'scenario', '/api/trades': 'trades',
+                 '/api/stats': 'stats', '/api/review': 'review', '/api/updates': 'updates'}
         if path not in (*order_paths, *views):
             return self.reply(404, 'text/plain', b'Not found')
         view = 'orders' if path in order_paths else views[path]
@@ -740,8 +841,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
             status, data = self.server.feed.read_orders(symbol, period, force)
         elif period not in RECORD_PERIODS:
             return self.reply(400, 'text/plain', b'Invalid trade query')
+        elif path == '/api/review':
+            sync = query.get('sync') != ['0']
+            status, data = self.server.feed.read_review(symbol, period, force, sync=sync)
         else:
-            status, data = self.server.feed.read_trades(symbol, period, force)
+            statistics = path == '/api/stats'
+            keys = (*TRADE_QUERY_KEYS, 'bucket') if statistics else TRADE_QUERY_KEYS
+            options = {key: query[key][0] for key in keys if key in query}
+            status, data = self.server.feed.read_trades(symbol, period, force, options=options, statistics=statistics)
         body = json.dumps(data, ensure_ascii=False, allow_nan=False).encode('utf-8')
         self.reply(status, 'application/json; charset=utf-8', body)
 
