@@ -12,7 +12,6 @@ from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
-from urllib.request import urlopen
 
 from binance_positions import BinanceReader, QueryError, load_credentials
 from binance_um_snapshot import build_snapshot, cross_account_sample, read_cross_account, scenario_sample
@@ -304,11 +303,6 @@ def fetch_trades(reader, symbol, period):
 class GatewayRecords:
     def __init__(self):
         self.seen = False
-        self.lock = threading.Lock()
-        self.catalog = set()
-        self.catalog_pending = False
-        self.catalog_due = 0
-        self.catalog_error = None
 
     def _get(self, endpoint, *, timeout=1.5, **params):
         path = endpoint + ('?' + urlencode(params) if params else '')
@@ -320,8 +314,8 @@ class GatewayRecords:
             if not isinstance(payload, dict):
                 raise ValueError('gateway response')
             self.seen = True
-            if response.status == 400:
-                return 400, {'error': payload.get('error') or '网关查询参数无效。'}
+            if response.status in (400, 404, 409, 503):
+                return response.status, payload
             if response.status != 200:
                 return 503, {'error': payload.get('error') or '本机网关正在准备数据。'}
             return 200, payload
@@ -334,33 +328,36 @@ class GatewayRecords:
         finally:
             connection.close()
 
-    def _refresh_catalog(self):
-        catalog = None
+    def _put(self, endpoint, payload, *, timeout=1.5):
+        connection = HTTPConnection(HOST, GATEWAY_PORT, timeout=timeout)
+        body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode('utf-8')
         try:
-            with urlopen('https://fapi.binance.com/fapi/v1/exchangeInfo', timeout=4) as response:
-                catalog = listed_symbols(json.load(response))
-        except (OSError, HTTPException, ValueError, KeyError, TypeError):
-            pass
-        with self.lock:
-            if catalog is not None:
-                self.catalog = catalog
-            self.catalog_error = '完整合约列表暂时无法更新。' if catalog is None else None
-            self.catalog_due = time.monotonic() + (3600 if catalog is not None else 30)
-            self.catalog_pending = False
+            connection.request(
+                'PUT', endpoint, body=body,
+                headers={'Content-Type': 'application/json; charset=utf-8'},
+            )
+            response = connection.getresponse()
+            result = json.load(response)
+            if not isinstance(result, dict):
+                raise ValueError('gateway response')
+            self.seen = True
+            if response.status in (200, 400):
+                return response.status, result
+            return 503, {'error': result.get('error') or '本机网关暂时无法保存设置。'}
+        except ConnectionRefusedError:
+            if not self.seen:
+                return None
+            return 503, {'error': '本机网关已断开。'}
+        except (OSError, HTTPException, ValueError):
+            return 503, {'error': '本机网关暂时无法保存设置。'}
+        finally:
+            connection.close()
 
     def read_symbols(self):
-        positions = self._get('/v1/positions')
-        if positions is None:
+        result = self._get('/v1/symbols')
+        if result is not None and result[0] == 404:
             return None
-        _, orders = self._get('/v1/open-orders') or (503, {})
-        active = {row['symbol'] for result in (positions[1], orders) for row in result.get('data', [])}
-        with self.lock:
-            if not self.catalog_pending and time.monotonic() >= self.catalog_due:
-                self.catalog_pending = True
-                threading.Thread(target=self._refresh_catalog, daemon=True).start()
-            symbols = symbol_options(self.catalog | active, active)
-            return 200, {'symbols': symbols, 'pending': self.catalog_pending,
-                         'error': self.catalog_error if symbols else self.catalog_error or positions[1].get('error')}
+        return result
 
     def _live_payload(self, raw):
         try:
@@ -371,24 +368,30 @@ class GatewayRecords:
         except (KeyError, TypeError, InvalidOperation):
             return 503, {'error': '币安账户样本不完整，正在等待校准。'}
         reference = raw['reference']
-        try:
-            valuation = scenario_sample(data, balances, reference['tiers'], reference['rates'])
-        except (KeyError, TypeError, InvalidOperation):
-            valuation = None
+        live_risk = raw.get('liveRisk')
+        valuation = None
+        if live_risk is None:
+            try:
+                valuation = scenario_sample(data, balances, reference['tiers'], reference['rates'])
+            except (KeyError, TypeError, InvalidOperation):
+                pass
         inputs = reference.get('status')
         if inputs is None and data['positions']:
             inputs = {key: {'asOf': None, 'validUntil': None, 'stale': True, 'error': None}
                       for key in ('rates', 'tiers')}
         return 200, {**data, 'asOfMs': raw['asOf'], 'source': 'gateway', 'valuation': valuation,
-                     'marketReady': raw['marketReady'] and valuation is not None, 'marketUntil': raw['marketUntil'],
+                     'marketReady': raw['marketReady'] and (live_risk is not None or valuation is not None),
+                     'marketUntil': raw['marketUntil'],
                      'referenceStatus': inputs or {},
                      'stale': raw['stale'], 'error': raw['error'], 'reconciling': raw['reconciling'],
-                     'privateConnected': raw['privateConnected']}
+                     'privateConnected': raw['privateConnected'], 'liveRisk': live_risk}
 
     def read_live(self, scenario=False, force=False):
-        options = {'refresh': 1} if force else {}
-        if force:
-            options.update(wait=1, timeout=5)
+        options = {'refresh': 1, 'wait': 1, 'timeout': 5} if force else {}
+        if scenario:
+            result = self._get('/v1/scenario', **options)
+            if result is None or result[0] != 404:
+                return result
         result = self._get('/v1/live', **options)
         if result is None or result[0] != 200:
             return result
@@ -402,6 +405,13 @@ class GatewayRecords:
         return 200, {**data['valuation'], 'referenceStatus': data['referenceStatus'], 'accountStale': account_stale,
                      'stale': account_stale or any(item['stale'] for item in data['referenceStatus'].values()),
                      'error': data['error'], 'source': 'gateway'}
+
+    def read_settings(self):
+        return self._get('/v1/settings')
+
+    def write_settings(self, payload, *, if_unsaved=False):
+        endpoint = '/v1/settings?if_unsaved=1' if if_unsaved else '/v1/settings'
+        return self._put(endpoint, payload)
 
     def read_updates(self, cursor):
         result = self._get('/v1/updates', timeout=22, cursor=cursor)
@@ -426,6 +436,39 @@ class GatewayRecords:
         return 200, open_orders_payload([public_gateway_order(row) for row in data['data']],
                                         time_text(data['asOf']), 'gateway',
                                         stale=data['stale'], error=data.get('error'))
+
+    def read_review(self, symbol, period, force=False, *, sync=True):
+        if symbol is None:
+            return None
+        params = {'symbol': symbol, 'period': period, 'sync': '1' if sync else '0'}
+        if force:
+            params['refresh'] = 1
+        result = self._get('/v1/review', **params)
+        if result is None or result[0] == 404:
+            return None
+        if result[0] != 200:
+            return result
+        _, review = result
+        history = review.get('history') or {}
+        ranges = (review.get('coveredRanges') or {}).get('trade', [])
+        status = review.get('historyStatus') or history.get('state')
+        return 200, {
+            **review,
+            'source': 'gateway',
+            'fromMs': review.get('from'),
+            'toMs': review.get('to'),
+            'latestTradeAt': review.get('asOf'),
+            'history': status,
+            'historyDetails': history,
+            'error': history.get('error') or review.get('streamError'),
+            'pending': status in ('queued', 'loading'),
+            'stale': status == 'error' or review.get('streamConnected') is False,
+            'truncated': status == 'partial',
+            'coveredRanges': ranges,
+            'missingRanges': review.get('missingRanges', []),
+            'checkedThrough': history.get('checkedThrough'),
+            'symbolCount': history.get('symbolCount'),
+        }
 
     def read_history(self, kind, symbol, period, force=False):
         if kind == 'trades':
@@ -682,6 +725,9 @@ class AccountFeed:
         return status, data
 
     def read_review(self, symbol, period, force=False, *, sync=True):
+        gateway = self.gateway.read_review(symbol, period, force, sync=sync)
+        if gateway is not None:
+            return gateway
         # 先读持仓锚点，再取成交区间，避免用成交列表之后的持仓回推。
         position_status, live = self.read()
         sampled = live.get('positions') if position_status == 200 else None
@@ -807,7 +853,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if path in ('/favicon.ico', '/' + ICON.name):
             return self.reply(200, 'image/png', ICON.read_bytes())
         order_paths = ('/api/symbols', '/api/order-symbols', '/api/open-orders', '/api/orders')
-        views = {'/api/account': 'live', '/api/scenario': 'scenario', '/api/trades': 'trades',
+        views = {'/api/account': 'live', '/api/scenario': 'scenario', '/api/settings': 'settings',
+                 '/api/trades': 'trades',
                  '/api/stats': 'stats', '/api/review': 'review', '/api/updates': 'updates'}
         if path not in (*order_paths, *views):
             return self.reply(404, 'text/plain', b'Not found')
@@ -825,6 +872,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return self.reply(400, 'text/plain', b'Invalid symbol')
         if path == '/api/updates':
             status, data = self.server.feed.gateway.read_updates(query.get('cursor', [''])[0])
+        elif path == '/api/settings':
+            result = self.server.feed.gateway.read_settings()
+            if result is None:
+                return self.reply(503, 'application/json; charset=utf-8',
+                                  '{"error":"本机网关尚未启动。"}'.encode('utf-8'))
+            status, data = result
         elif path == '/api/account':
             status, data = self.server.feed.read(force=force)
         elif path == '/api/scenario':
@@ -851,6 +904,39 @@ class DashboardHandler(BaseHTTPRequestHandler):
             status, data = self.server.feed.read_trades(symbol, period, force, options=options, statistics=statistics)
         body = json.dumps(data, ensure_ascii=False, allow_nan=False).encode('utf-8')
         self.reply(status, 'application/json; charset=utf-8', body)
+
+    def do_PUT(self):
+        path = urlsplit(self.path).path
+        if path != '/api/settings':
+            return self.reply(404, 'text/plain', b'Not found')
+        if (self.headers.get('Host') != f'{HOST}:{self.server.server_port}' or
+                self.headers.get('X-UM-View') != 'settings' or
+                self.headers.get('Sec-Fetch-Site') not in (None, 'same-origin') or
+                self.headers.get('Origin') not in (
+                    None, f'http://{HOST}:{self.server.server_port}',
+                )):
+            return self.reply(403, 'text/plain', b'Forbidden')
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if length <= 0 or length > 65_536:
+                raise ValueError
+            payload = json.loads(self.rfile.read(length).decode('utf-8'))
+        except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+            return self.reply(400, 'application/json; charset=utf-8',
+                              '{"error":"请求体不是有效的 JSON 设置。"}'.encode('utf-8'))
+        if not isinstance(payload, dict):
+            return self.reply(400, 'application/json; charset=utf-8',
+                              '{"error":"设置必须是 JSON 对象。"}'.encode('utf-8'))
+        query = parse_qs(urlsplit(self.path).query)
+        result = self.server.feed.gateway.write_settings(
+            payload, if_unsaved=query.get('if_unsaved') == ['1'],
+        )
+        if result is None:
+            return self.reply(503, 'application/json; charset=utf-8',
+                              '{"error":"本机网关尚未启动。"}'.encode('utf-8'))
+        status, data = result
+        body = json.dumps(data, ensure_ascii=False, allow_nan=False).encode('utf-8')
+        return self.reply(status, 'application/json; charset=utf-8', body)
 
     def log_message(self, *_):
         pass

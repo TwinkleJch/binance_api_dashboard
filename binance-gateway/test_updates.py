@@ -84,4 +84,7 @@ class GatewayUpdatesTest(unittest.TestCase):
         self.assertEqual(updates.read(current['cursor'], timeout=0)['changed'], [])
         restarted = Gateway(self.client, Cache(':memory:'))
         self.addCleanup(restarted.close)
-        self.assertCountEqual(restarted.updates.read(current['cursor'])['changed'], ['account', 'market', 'orders', 'trades'])
+        self.assertCountEqual(
+            restarted.updates.read(current['cursor'])['changed'],
+            ['account', 'market', 'orders', 'settings', 'trades'],
+        )

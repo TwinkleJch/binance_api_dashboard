@@ -4,7 +4,7 @@ import threading
 from uuid import uuid4
 
 
-CHANNELS = ('account', 'market', 'orders', 'trades')
+CHANNELS = ('account', 'market', 'orders', 'trades', 'settings')
 WAIT_SECONDS = 18
 
 

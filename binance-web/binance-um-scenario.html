@@ -360,10 +360,11 @@ summary::-webkit-details-marker { display: none; } summary::after { content: '+'
   <form id="risk-settings-form">
     <h2 id="risk-settings-title">风险设置</h2>
     <p>起始缓冲用于计算线性强平进度。剩余缓冲降到入金线时，页面会提示。留空可关闭对应指标。</p>
+    <p class="sub" id="risk-settings-storage" role="status">读取设置中。</p>
     <label>起始缓冲（USD）<input id="initial-buffer" type="number" min="0.01" step="0.01" inputmode="decimal" autocomplete="off"></label>
     <label>入金线（USD）<input id="funding-buffer" type="number" min="0.01" step="0.01" inputmode="decimal" autocomplete="off"></label>
     <p class="records-error" id="risk-settings-error" role="alert"></p>
-    <div class="risk-settings-actions"><button class="action" id="close-risk-settings" type="button">取消</button><button class="action restore" type="submit">保存</button></div>
+    <div class="risk-settings-actions"><button class="action" id="close-risk-settings" type="button">取消</button><button class="action restore" id="save-risk-settings" type="submit">保存</button></div>
   </form>
 </dialog>
 <main class="wrap" id="simulator">
@@ -653,7 +654,10 @@ const percentMove = new Intl.NumberFormat('zh-CN', {style:'percent', signDisplay
 const ratioFormat = new Intl.NumberFormat('en-US', {maximumFractionDigits: 2, minimumFractionDigits: 2});
 const beijing = new Intl.DateTimeFormat('sv-SE', {dateStyle: 'short', timeStyle: 'medium', timeZone: 'Asia/Shanghai'});
 const riskSettingsKey = 'binance-dashboard-risk-settings';
-let riskSettings = readRiskSettings();
+let riskSettings = readLocalRiskSettings();
+let riskSettingsMode = location.protocol === 'file:' ? 'local' : 'loading';
+let riskSettingsUpdatedAt = null;
+let riskSettingsError = '';
 let snapshot;
 let scenarioReference;
 let scenarioExpiry;
@@ -665,13 +669,20 @@ let pendingLoad = null;
 const viewSources = new Map();
 let activeView = 'scenario';
 
-function readRiskSettings() {
+function readLocalRiskSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem(riskSettingsKey));
     return validateRiskSettings(saved?.initialBuffer, saved?.fundingBuffer);
   } catch {
     return {initialBuffer:null, fundingBuffer:null};
   }
+}
+
+function parseGatewayRiskSettings(saved) {
+  return validateRiskSettings(
+    saved?.initialBuffer == null ? null : Number(saved.initialBuffer),
+    saved?.fundingBuffer == null ? null : Number(saved.fundingBuffer)
+  );
 }
 
 function validateRiskSettings(initialBuffer = null, fundingBuffer = null) {
@@ -696,6 +707,18 @@ function riskFundingProgress() {
 
 function renderRiskSettings() {
   const progress = riskFundingProgress();
+  const storageStatus = byId('risk-settings-storage');
+  const saveButton = byId('save-risk-settings');
+  if (storageStatus) {
+    storageStatus.textContent = riskSettingsMode === 'gateway'
+      ? riskSettingsError || '设置保存在本机网关，Agent 与看板共用。'
+      : riskSettingsMode === 'loading'
+        ? '正在连接本机网关…'
+        : riskSettingsMode === 'unavailable'
+          ? '网关设置暂不可用，无法保存。'
+          : '离线快照设置保存在当前浏览器。';
+  }
+  if (saveButton) saveButton.disabled = riskSettingsMode === 'loading' || riskSettingsMode === 'unavailable';
   document.documentElement.style.setProperty('--funding-progress', (progress ?? 0) + '%');
   for (const mark of document.querySelectorAll('.funding-mark')) {
     mark.hidden = progress === null;
@@ -705,14 +728,47 @@ function renderRiskSettings() {
   window.dispatchEvent(new Event('risk-settings-changed'));
 }
 
+function acceptGatewayRiskSettings(saved) {
+  if (riskSettingsUpdatedAt !== null && (saved.updatedAt ?? 0) < riskSettingsUpdatedAt) return;
+  riskSettingsUpdatedAt = saved.updatedAt ?? null;
+  riskSettings = parseGatewayRiskSettings(saved);
+  riskSettingsError = saved.error || '';
+  riskSettingsMode = 'gateway';
+  if (saved.saved) {
+    try { localStorage.removeItem(riskSettingsKey); } catch {}
+  }
+  renderRiskSettings();
+}
+
+async function loadRiskSettings() {
+  try {
+    let saved = await requestRecords('/api/settings', 'settings');
+    if (!saved.saved && !saved.error) {
+      const legacy = readLocalRiskSettings();
+      if (legacy.initialBuffer !== null || legacy.fundingBuffer !== null) {
+        saved = await requestRecords('/api/settings?if_unsaved=1', 'settings', undefined, {
+          method:'PUT',
+          headers:{'Content-Type':'application/json'},
+          body:JSON.stringify(legacy)
+        });
+      }
+    }
+    acceptGatewayRiskSettings(saved);
+  } catch {
+    if (riskSettingsMode !== 'gateway' && riskSettingsUpdatedAt === null) riskSettings = readLocalRiskSettings();
+    riskSettingsMode = 'unavailable';
+    renderRiskSettings();
+  }
+}
+
 byId('open-risk-settings').addEventListener('click', () => {
-  byId('initial-buffer').value = riskSettings.initialBuffer ?? '';
-  byId('funding-buffer').value = riskSettings.fundingBuffer ?? '';
+  byId('initial-buffer').value = riskSettings.initialBuffer?.toFixed(2) ?? '';
+  byId('funding-buffer').value = riskSettings.fundingBuffer?.toFixed(2) ?? '';
   byId('risk-settings-error').textContent = '';
   byId('risk-settings').showModal();
 });
 byId('close-risk-settings').addEventListener('click', () => byId('risk-settings').close());
-byId('risk-settings-form').addEventListener('submit', event => {
+byId('risk-settings-form').addEventListener('submit', async event => {
   event.preventDefault();
   const amount = id => byId(id).value === '' ? null : byId(id).valueAsNumber;
   let settings;
@@ -722,19 +778,33 @@ byId('risk-settings-form').addEventListener('submit', event => {
     byId('risk-settings-error').textContent = error.message;
     return;
   }
+  const saveButton = byId('save-risk-settings');
+  saveButton.disabled = true;
   try {
-    localStorage.setItem(riskSettingsKey, JSON.stringify(settings));
-  } catch {
-    byId('risk-settings-error').textContent = '浏览器无法保存设置，请检查本地存储权限。';
+    if (riskSettingsMode === 'gateway') {
+      const saved = await requestRecords('/api/settings', 'settings', undefined, {
+        method:'PUT',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(settings)
+      });
+      acceptGatewayRiskSettings(saved);
+    } else if (riskSettingsMode === 'local') {
+      localStorage.setItem(riskSettingsKey, JSON.stringify(settings));
+      riskSettings = settings;
+    } else {
+      throw new Error('本机网关未连接，无法保存共享设置。');
+    }
+  } catch (error) {
+    byId('risk-settings-error').textContent = error.message || '设置保存失败。';
+    saveButton.disabled = false;
     return;
   }
-  riskSettings = settings;
   byId('risk-settings').close();
   renderRiskSettings();
 });
 window.addEventListener('storage', event => {
-  if (event.key === riskSettingsKey || event.key === null) {
-    riskSettings = readRiskSettings();
+  if (riskSettingsMode === 'local' && (event.key === riskSettingsKey || event.key === null)) {
+    riskSettings = readLocalRiskSettings();
     renderRiskSettings();
   }
 });
@@ -783,9 +853,13 @@ function bandAt(bands, notional) {
   return bands.find((b, i) => notional >= b.floor && (notional < b.cap || (i === bands.length - 1 && notional === b.cap)));
 }
 function parseSnapshot(raw) {
-  if (raw?.schema !== 'binance-um-scenario/1' || !Array.isArray(raw.positions) || !Number.isFinite(Date.parse(raw.asOf))) {
+  const asOf = typeof raw?.asOf === 'number' ? raw.asOf : Date.parse(raw?.asOf);
+  const marketAsOf = raw?.marketAsOf == null ? null
+    : typeof raw.marketAsOf === 'number' ? raw.marketAsOf : Date.parse(raw.marketAsOf);
+  if (raw?.schema !== 'binance-um-scenario/1' || !Array.isArray(raw.positions) || !Number.isFinite(asOf)) {
     throw new Error('缺少有效的试算快照或采样时间。');
   }
+  if (marketAsOf !== null && !Number.isFinite(marketAsOf)) throw new Error('标记价采样时间无效。');
   const account = {equity: number(raw.account.equity), mm: number(raw.account.mm), pnl: number(raw.account.pnl)};
   const assets = new Map();
   for (const [name, item] of Object.entries(raw.assets)) {
@@ -811,7 +885,7 @@ function parseSnapshot(raw) {
     }
     return {symbol:p.symbol, side:p.side, asset:p.asset, qty, mark, entry, pnl, mm, bands};
   });
-  return {asOf: raw.asOf, account, assets, positions};
+  return {asOf, marketAsOf, account, assets, positions};
 }
 
 function priceAtOffset(center, percent) { return center * ((100 + percent) / 100); }
@@ -831,7 +905,7 @@ function summarizeAdditions(p, additions = additionRows(p)) {
   return {added, value, total, averagePrice, entry};
 }
 
-function positionAt(p, price, additions) {
+function positionAt(p, price, additions = []) {
   const summary = summarizeAdditions(p, additions);
   const signedAdded = Math.sign(p.qty) * summary.added;
   const notional = Math.abs(p.qty + signedAdded) * price;
@@ -1182,9 +1256,14 @@ function useSnapshot(raw, source) {
   renderScenarioAdditions();
   byId('empty').hidden = rowViews.length > 0;
   const time = beijing.format(new Date(snapshot.asOf));
+  const marketTime = snapshot.marketAsOf === null ? null : beijing.format(new Date(snapshot.marketAsOf));
   byId('scenario-source').textContent = '试算基准 · ' + source;
-  byId('source-time').textContent = '采样于 ' + time + ' 北京时间';
-  byId('detail-time').textContent = time + ' 北京时间';
+  byId('source-time').textContent = marketTime
+    ? '账户采样 ' + time + ' · 标记价 ' + marketTime + ' 北京时间'
+    : '采样于 ' + time + ' 北京时间';
+  byId('detail-time').textContent = marketTime
+    ? '账户 ' + time + ' · 标记价 ' + marketTime + ' 北京时间'
+    : time + ' 北京时间';
   update();
   byId('scenario-summary').hidden = false;
   byId('scenario-positions').hidden = false;
@@ -1222,10 +1301,11 @@ function renderScenarioReference() {
   if (!scenarioReference) return;
   const {raw, offline, loaded} = scenarioReference;
   const line = byId('scenario-inputs');
-  const accountStamp = Date.parse(raw.asOf);
+  const accountStamp = typeof raw.asOf === 'number' ? raw.asOf : Date.parse(raw.asOf);
   const now = Date.now();
   const {parts, stale, deadlines} = scenarioReferenceStatus(raw, offline, loaded, now);
   if (offline) parts.push('离线试算');
+  if (raw.marketError && loaded) parts.push('采用账户快照 · ' + raw.marketError);
   if (stale && loaded) parts.push('当前为已有基准，刷新后可校准');
   line.hidden = !parts.length;
   line.dataset.state = stale ? 'stale' : 'ok';
@@ -1333,17 +1413,22 @@ function livePositionRow(p, previous) {
   colorAmount(tr.cells[4], pnl);
   return tr;
 }
-function renderLive(data) {
+function renderLive(data, serverRisk = null) {
   const stamp = Date.parse(data.asOf);
   if (!Array.isArray(data.positions) || !Number.isFinite(stamp)) throw new Error('账户数据不完整');
   const equity = number(data.account.equity), mm = number(data.account.mm), pnl = number(data.account.pnl);
   if (mm < 0) throw new Error('维持保证金异常');
   const table = byId('live-rows');
   const rows = data.positions.map((position, index) => livePositionRow(position, table.children[index]));
-  const {ratio, buffer, progress, breach} = accountRisk(equity, mm, rows.length > 0);
+  const calculated = serverRisk ? null : accountRisk(equity, mm, rows.length > 0);
+  const ratio = serverRisk?.marginRatio == null ? calculated?.ratio ?? null : number(serverRisk.marginRatio);
+  const buffer = serverRisk?.remainingBuffer == null ? calculated?.buffer ?? null : number(serverRisk.remainingBuffer);
+  const progress = serverRisk?.bufferProgress == null ? calculated?.progress ?? null : number(serverRisk.bufferProgress);
+  const breach = serverRisk ? Boolean(serverRisk.liquidationLineReached) : Boolean(calculated?.breach);
   const {initialBuffer, fundingBuffer} = riskSettings;
-  const gap = fundingBuffer === null ? null : buffer - fundingBuffer;
-  const hit = rows.length > 0 && gap !== null && gap <= 0;
+  const gap = serverRisk ? (serverRisk.fundingGap == null ? null : number(serverRisk.fundingGap))
+    : fundingBuffer === null ? null : buffer - fundingBuffer;
+  const hit = serverRisk ? Boolean(serverRisk.atFundingLine) : rows.length > 0 && gap !== null && gap <= 0;
   byId('live-equity').textContent = money.format(equity);
   byId('live-mm').textContent = money.format(mm);
   byId('live-ratio').textContent = ratio === null ? (breach ? '已触线' : '—') : ratioFormat.format(ratio) + '%';
@@ -1470,12 +1555,17 @@ function renderOrderRows(rows) {
   }
   return fragment;
 }
-async function requestRecords(path, view, signal) {
+async function requestRecords(path, view, signal, options = {}) {
   const limit = AbortSignal.timeout(45000);
   const requestSignal = signal ? AbortSignal.any([signal, limit]) : limit;
   let response, data;
   try {
-    response = await fetch(path, {headers:{'X-UM-View':view}, cache:'no-store', signal:requestSignal});
+    response = await fetch(path, {
+      ...options,
+      headers:{...options.headers, 'X-UM-View':view},
+      cache:'no-store',
+      signal:requestSignal,
+    });
     data = await response.json();
   } catch (error) {
     if (limit.aborted) throw new Error('看板读取超时。');
@@ -2219,38 +2309,66 @@ function reviewPosition(positions, symbol) {
 }
 
 function buildReviewModel(data) {
-  const fills = (data.trades ?? []).map(row => ({
+  const gatewayReview = data.reviewVersion === 1;
+  const timestamp = value => typeof value === 'number' ? value : Date.parse(value);
+  const fills = (data.trades ?? []).map(row => gatewayReview ? ({
+    ...row,
+    timeMs:timestamp(row.time),
+    price:Number(row.averagePrice),
+    quantity:Number(row.quantity),
+  }) : ({
     ...row, timeMs:Number(row.timeMs), price:Number(row.price), quantity:Number(row.qty),
   })).filter(row => row.timeMs > 0 && Number.isFinite(row.timeMs) && row.price > 0 && Number.isFinite(row.price) &&
     row.quantity > 0 && Number.isFinite(row.quantity) && (row.side === 'BUY' || row.side === 'SELL'))
-    .sort((a, b) => a.timeMs - b.timeMs || recordCollator.compare(a.id, b.id));
+    .sort((a, b) => a.timeMs - b.timeMs || (gatewayReview ? 0 : recordCollator.compare(a.id, b.id)));
   const quote = ['USDT', 'USDC', 'BUSD', 'FDUSD', 'TUSD', 'USDP'].find(asset => data.symbol.endsWith(asset)) || '';
   const base = quote ? data.symbol.slice(0, -quote.length) : '张';
-  const start = Date.parse(data.from), end = data.toMs ?? Date.parse(data.to);
-  const anchor = typeof data.positionAsOf === 'number' ? data.positionAsOf : Date.parse(data.positionAsOf);
+  const start = timestamp(data.fromMs ?? data.from);
+  const end = timestamp(data.toMs ?? data.to);
+  const anchor = timestamp(data.positionAsOf);
   const current = reviewPosition(data.positions ?? [], data.symbol);
-  const positionAvailable = data.historyComplete && !data.positionStale && fills.length === data.count &&
-    Number.isFinite(current) && start <= anchor && anchor <= end;
+  const positionAvailable = gatewayReview ? Boolean(data.positionAvailable) :
+    data.historyComplete && !data.positionStale && fills.length === data.count &&
+      Number.isFinite(current) && start <= anchor && anchor <= end;
   const delta = row => row.side === 'BUY' ? row.quantity : -row.quantity;
-  const baseline = positionAvailable ? current - fills.reduce((sum, row) => sum + (row.timeMs <= anchor ? delta(row) : 0), 0) : null;
+  const baseline = positionAvailable ? gatewayReview ? Number(data.baseline) :
+    current - fills.reduce((sum, row) => sum + (row.timeMs <= anchor ? delta(row) : 0), 0) : null;
   const orders = new Map(), steps = [];
   let running = baseline;
-  for (const fill of fills) {
-    const key = /^[0-9]+$/.test(fill.orderId) ? 'order:' + fill.orderId + ':' + fill.side : 'trade:' + fill.id;
-    const order = orders.get(key) ?? {key, side:fill.side, quantity:0, value:0, before:running};
-    order.quantity += fill.quantity;
-    order.value += fill.quantity * fill.price;
-    order.timeMs = fill.timeMs;
-    if (positionAvailable) {
-      running += delta(fill);
-      order.after = running;
-      steps.push({timeMs:fill.timeMs, quantity:running});
+  if (gatewayReview) {
+    for (const fill of fills) {
+      orders.set(fill.key, {
+        key:fill.key,
+        side:fill.side,
+        quantity:fill.quantity,
+        price:fill.price,
+        timeMs:fill.timeMs,
+        before:fill.before == null ? null : Number(fill.before),
+        after:fill.after == null ? null : Number(fill.after),
+      });
     }
-    // 最后一笔成交决定订单标记的时间和排序。
-    orders.delete(key);
-    orders.set(key, order);
+    for (const row of data.steps ?? []) {
+      steps.push({timeMs:timestamp(row.time), quantity:Number(row.position)});
+    }
+  } else {
+    for (const fill of fills) {
+      const key = /^[0-9]+$/.test(fill.orderId) ? 'order:' + fill.orderId + ':' + fill.side : 'trade:' + fill.id;
+      const order = orders.get(key) ?? {key, side:fill.side, quantity:0, value:0, before:running};
+      order.quantity += fill.quantity;
+      order.value += fill.quantity * fill.price;
+      order.timeMs = fill.timeMs;
+      if (positionAvailable) {
+        running += delta(fill);
+        order.after = running;
+        steps.push({timeMs:fill.timeMs, quantity:running});
+      }
+      orders.delete(key);
+      orders.set(key, order);
+    }
   }
-  const trades = Array.from(orders.values(), order => ({...order, price:order.value / order.quantity}));
+  const trades = Array.from(orders.values(), order => ({
+    ...order, price:gatewayReview ? order.price : order.value / order.quantity,
+  }));
   return {trades, steps, baseline, positionAvailable, base, quote, start, end};
 }
 
@@ -2524,9 +2642,13 @@ function startTradeReview() {
     revalidate(tradesChanged, live) {
       if (!active) return;
       const account = live?.data;
-      const positionChanged = data && live && (!live.ok || Boolean(account.stale || account.reconciling || account.privateConnected === false) !== data.positionStale ||
-        reviewPosition(account.positions ?? [], selectedSymbol) !== reviewPosition(data.positions ?? [], selectedSymbol));
-      if (tradesChanged || positionChanged) loader.revalidate();
+      const positionChanged = data && live?.ok && (
+        Boolean(account.stale || account.reconciling || account.privateConnected === false) !== data.positionStale ||
+        reviewPosition(account.positions ?? [], selectedSymbol) !== reviewPosition(data.positions ?? [], selectedSymbol) ||
+        (!data.positionAvailable && (account.asOfMs ?? account.asOf) !== data.positionAsOf)
+      );
+      const sampleLost = data && live && !live.ok && !data.positionStale;
+      if (tradesChanged || positionChanged || sampleLost) loader.revalidate();
     },
   };
 }
@@ -2534,18 +2656,55 @@ function startTradeReview() {
 function startLive() {
   let sample, model, quotes = {}, offline = false, error = '';
   let reading = false, busy = false, refreshQueued = false;
-  let rendered;
+  let rendered, expiry;
 
   function show() {
-    let data = sample, markTime;
+    clearTimeout(expiry);
+    let data = sample, markTime, marketValued = false, serverRisk = null;
     const now = Date.now();
+    const accountUntil = (sample?.asOfMs ?? Date.parse(sample?.asOf)) + 25000;
     const stale = Boolean(error || sample?.stale || (offline && sample?.source === 'gateway') ||
-      sample?.privateConnected === false || now - Date.parse(sample?.asOf) > 25000);
-    if (!stale && sample?.marketReady && now <= sample.marketUntil && model?.positions.length) {
+      sample?.privateConnected === false || now >= accountUntil);
+    const estimate = sample?.liveRisk;
+    const quoteUntil = estimate?.marketAsOf == null ? Infinity : estimate.marketAsOf + 5000;
+    const referenceUntil = sample?.marketUntil ?? Infinity;
+    let marketError = '';
+    if (!stale && estimate?.available && now < Math.min(quoteUntil, referenceUntil)) {
+      const projected = new Map(estimate.positions.map(position => [
+        position.symbol + ':' + position.side, position.simulated,
+      ]));
+      const rows = sample.positions.map(position => {
+        const result = projected.get(position.symbol + ':' + position.side);
+        return result ? {
+          ...position,
+          qty:result.qty,
+          entry:result.averageEntry,
+          mark:result.mark,
+          pnl:result.pnl,
+          mm:result.mm,
+        } : position;
+      });
+      data = {
+        ...sample,
+        positions:rows,
+        account:{
+          equity:estimate.account.equity,
+          mm:estimate.account.maintenanceMargin,
+          pnl:estimate.account.pnl,
+        },
+      };
+      const configured = parseGatewayRiskSettings(estimate.settings);
+      if (configured.initialBuffer === riskSettings.initialBuffer && configured.fundingBuffer === riskSettings.fundingBuffer) {
+        serverRisk = estimate.account;
+      }
+      markTime = estimate.marketAsOf ?? undefined;
+      marketValued = markTime !== undefined;
+      marketError = estimate.marketError || '';
+    } else if (!stale && estimate == null && sample?.marketReady && now < referenceUntil && model?.positions.length) {
       const ticks = model.positions.map(position => quotes[position.symbol]);
       const oldest = Math.min(...ticks.map(tick => tick?.asOf ?? 0));
       const age = now - oldest;
-      if (age <= 5000 && age >= -1000 && oldest >= sample.asOfMs) {
+      if (age < 5000 && age >= -1000 && oldest >= sample.asOfMs) {
         const values = model.positions.map((position, index) => positionAt(position, number(ticks[index].price)));
         const risk = accountAt(model, values);
         if (risk.mm !== null && risk.equity !== null) {
@@ -2558,20 +2717,30 @@ function startLive() {
           }));
           data = {...sample, positions:rows, account:risk};
           markTime = oldest;
+          marketValued = true;
         }
       }
     }
+    if (!stale && estimate && !marketValued && !marketError) {
+      marketError = estimate.error || (now >= quoteUntil ? '标记价已过期，使用账户样本。' :
+        now >= referenceUntil ? '折算价或风险档位已过期，使用账户样本。' : '');
+    }
     if (data && (rendered?.sample !== sample || rendered.settings !== riskSettings || markTime !== rendered?.markTime ||
-        markTime && quotes !== rendered?.quotes)) {
-      renderLive(data);
+        marketValued && quotes !== rendered?.quotes)) {
+      renderLive(data, serverRisk);
       rendered = {sample, markTime, quotes, settings:riskSettings};
     }
-    byId('live-error').textContent = error || sample?.error || '';
+    byId('live-error').textContent = error || sample?.error || marketError;
     const status = busy ? '刷新中' : stale ? '更新延迟' : !sample ? '等待读取'
-      : markTime ? '按标记价估算' : sample.reconciling ? '校准中' : '账户已校准';
+      : marketValued ? '按标记价估算' : sample.reconciling ? '校准中' : marketError ? '按账户快照' : '账户已校准';
     const name = recordsSource(sample, '本机网关');
-    setSource('live', {name, status, busy, asOf:markTime || sample?.asOf,
-      timeLabel:markTime ? '行情时间' : '账户校准于', state:stale ? 'stale' : sample ? 'ok' : 'loading'});
+    setSource('live', {name, status, busy, asOf:markTime ?? sample?.asOf,
+      timeLabel:marketValued ? '行情时间' : '账户校准于', state:stale ? 'stale' : sample ? 'ok' : 'loading'});
+    if (!stale && sample) {
+      const nextExpiry = Math.min(accountUntil, marketValued ? Math.min(markTime + 5000, referenceUntil) : referenceUntil);
+      if (Number.isFinite(nextExpiry) && nextExpiry > now) expiry = setTimeout(show, nextExpiry - now);
+      else if (accountUntil > now) expiry = setTimeout(show, accountUntil - now);
+    }
   }
 
   function acceptSample(data, replaceEqual = true) {
@@ -2645,6 +2814,7 @@ function startUpdates(live, orders, tradeChanged, reviewChanged) {
       const update = await requestRecords('/api/updates?cursor=' + encodeURIComponent(cursor), 'updates', controller.signal);
       cursor = update.cursor;
       live.receive(update.live, update.quotes);
+      if (update.changed.includes('settings')) void loadRiskSettings();
       if (update.changed.includes('orders')) orders();
       const tradesChanged = update.changed.includes('trades');
       if (tradesChanged) tradeChanged();
@@ -2743,7 +2913,10 @@ function startNavigation() {
 }
 
 renderRiskSettings();
-if (location.origin === new URL(byId('live-link').href).origin) startNavigation();
+if (location.origin === new URL(byId('live-link').href).origin) {
+  void loadRiskSettings();
+  startNavigation();
+}
 </script>
 </body>
 </html>

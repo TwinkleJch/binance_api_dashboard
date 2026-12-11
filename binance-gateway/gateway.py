@@ -20,6 +20,11 @@ from binance_client import BinanceClient, BinanceError, configure_credentials, e
 from cache import Cache, dumps, intersect_ranges, missing_ranges, order_row, record_key, stream_rows
 from history import History, KINDS, PERIODS, TRADE_SETTLE_MS, TRADE_SYMBOLS, history_start
 from market import MarkPrices
+from agent_mcp import PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS, handle_message
+from risk import (RiskSettingsStore, ScenarioUnavailable, UnsupportedMarginMode,
+                  build_current_scenario_snapshot, calculate_live_risk, calculate_price_path,
+                  calculate_scenario as calculate_scenario_payload)
+from trade_review import build_trade_review
 from trade_reports import BUCKETS, TradeQuery
 from updates import Updates
 
@@ -35,9 +40,10 @@ SYMBOL_PATTERN = re.compile(r'[A-Z0-9_]{1,30}')
 
 
 class Gateway:
-    def __init__(self, client, cache):
+    def __init__(self, client, cache, risk_settings=None):
         self.client = client
         self.cache = cache
+        self.risk_settings = risk_settings or RiskSettingsStore()
         self.stop = threading.Event()
         self.wake_account = threading.Event()
         self.wake_orders = threading.Event()
@@ -198,6 +204,8 @@ class Gateway:
         current = {row['symbol']: {'quoteAsset': row['quoteAsset'], 'marginAsset': row['marginAsset']}
                    for row in contracts if row.get('quoteAsset') and row.get('marginAsset')}
         self.cache.save_snapshot('trade-assets', epoch_ms(), {**assets, **current})
+        catalog = {row['symbol']: row.get('status') for row in contracts if row.get('symbol')}
+        self.cache.save_snapshot('symbol-catalog', epoch_ms(), catalog)
 
     def _poll_orders(self):
         while not self.stop.is_set():
@@ -357,7 +365,7 @@ class Gateway:
         meta = self._freshness(name, snapshot['asOf'] if snapshot else None, ACCOUNT_INTERVAL)
         return (200, {**snapshot, **meta}) if snapshot else (503, meta)
 
-    def read_live(self, force=False, *, wait=False):
+    def _read_live_inputs(self, force=False, *, wait=False):
         refreshed = True
         if force:
             asked = time.monotonic()
@@ -409,19 +417,127 @@ class Gateway:
                 deadlines.extend((rate_status['validUntil'], tier_status['validUntil']))
             market_until = min(deadlines)
         reconciling = not refreshed or (private_ok and (awaiting or not settings_ok))
-        return 200, {**meta, 'account': account['data'], 'positions': positions['data'],
-                     'multiAssets': config['multiAssets'], 'marginTypes': {s: config['marginTypes'].get(s) for s in symbols},
-                     'reference': reference, 'marketReady': market_ready, 'marketUntil': market_until,
-                     'reconciling': reconciling, 'privateConnected': private_ok}
+        risk_settings = self.risk_settings.read()
+        payload = {
+            **meta,
+            'account': account['data'],
+            'positions': positions['data'],
+            'multiAssets': config['multiAssets'],
+            'marginTypes': {symbol: config['marginTypes'].get(symbol) for symbol in symbols},
+            'reference': reference,
+            'marketReady': market_ready,
+            'marketUntil': market_until,
+            'reconciling': reconciling,
+            'privateConnected': private_ok,
+            'riskSettings': risk_settings,
+        }
+        return 200, payload
+
+    def read_live(self, force=False, *, wait=False):
+        status, payload = self._read_live_inputs(force, wait=wait)
+        if status == 200:
+            payload['liveRisk'] = calculate_live_risk(
+                payload, payload['riskSettings'], self.market.read(), epoch_ms(),
+            )
+        return status, payload
 
     def read_updates(self, cursor):
         payload = self.updates.read(cursor)
-        if 'account' in payload['changed']:
+        if any(channel in payload['changed'] for channel in ('account', 'market', 'settings')):
             status, data = self.read_live()
             payload['live'] = {'status': status, 'data': data}
         if 'market' in payload['changed']:
             payload['quotes'] = self.market.read()
+        if 'settings' in payload['changed']:
+            payload['riskSettings'] = self.risk_settings.read()
         return 200, payload
+
+    def read_settings(self):
+        return 200, self.risk_settings.read()
+
+    def write_settings(self, payload, *, if_unsaved=False):
+        try:
+            settings = self.risk_settings.update(payload, epoch_ms(), if_unsaved=if_unsaved)
+        except ValueError as error:
+            return 400, {'error': str(error)}
+        except OSError:
+            return 503, {'error': '本机风险设置无法写入。'}
+        self.updates.publish('settings')
+        return 200, settings
+
+    def read_scenario(self, force=False, *, wait=False):
+        status, live = self._read_live_inputs(force, wait=wait)
+        if status != 200:
+            return status, live
+        try:
+            return 200, build_current_scenario_snapshot(
+                live, live['riskSettings'], self.market.read(), epoch_ms(),
+            )
+        except UnsupportedMarginMode as error:
+            return 409, {'error': str(error), 'asOf': live.get('asOf'),
+                         'multiAssets': live.get('multiAssets'), 'marginTypes': live.get('marginTypes')}
+        except (ValueError, KeyError, TypeError, ArithmeticError) as error:
+            reason = str(error) if isinstance(error, ScenarioUnavailable) else '网关风险输入尚未就绪。'
+            return 503, {'error': reason, 'asOf': live['asOf'],
+                         'marketReady': live['marketReady'], 'reconciling': live['reconciling'],
+                         'referenceStatus': live['reference']['status']}
+
+    def _calculate_risk(self, evaluate, payload):
+        status, snapshot = self.read_scenario()
+        if status != 200:
+            return status, snapshot
+        try:
+            return 200, evaluate(snapshot, payload)
+        except (ValueError, KeyError, TypeError, ArithmeticError) as error:
+            return 400, {'error': str(error)}
+
+    def calculate_scenario(self, payload):
+        return self._calculate_risk(calculate_scenario_payload, payload)
+
+    def calculate_scenario_path(self, payload):
+        return self._calculate_risk(calculate_price_path, payload)
+
+    def read_trade_review(self, symbol, period, force=False, *, request_history=True):
+        if symbol is None:
+            return 400, {'error': '成交复盘需要指定 symbol。'}
+        live_status, live = self._read_live_inputs()
+        status, trades = self.read_trades(
+            symbol, period, force, request_history=request_history,
+        )
+        if status != 200:
+            return status, trades
+
+        positions = live['positions'] if live_status == 200 else []
+        position_stale = bool(
+            live_status != 200 or live.get('stale') or live.get('reconciling') or not live.get('privateConnected')
+        )
+        history = trades['history']
+        gaps = history['missingRanges']
+        with self.lock:
+            connected_at = self.stream.get('connectedAt') if self.stream['state'] == 'connected' else None
+        # 最近尚未由 REST 核对的区间需要连续的私有流补足。
+        tail_covered = connected_at is not None and connected_at <= history['checkedThrough'] + 1
+        history_complete = (history['state'] not in ('error', 'partial') and tail_covered and
+                            all(first >= connected_at for first, _ in gaps))
+        review = build_trade_review(
+            trades, symbol, positions, live['asOf'] if live_status == 200 else None,
+            position_stale, history_complete,
+        )
+        review['positionError'] = live.get('error') if live_status != 200 else None
+        review['source'] = 'gateway'
+        review['streamConnected'] = trades.get('streamConnected')
+        review['streamError'] = trades.get('streamError')
+        review['historyStatus'] = history.get('state')
+        review['historyError'] = history.get('error')
+        review['missingRanges'] = gaps
+        review['coveredRanges'] = history.get('coveredRanges')
+        review['symbols'] = trades.get('symbols', [])
+        review['positions'] = [
+            {'symbol': row['symbol'], 'qty': row['positionAmt']}
+            for row in positions
+        ]
+        review['reviewVersion'] = 1
+        return 200, review
 
     def read_open_orders(self, symbol, force=False):
         if force:
@@ -433,6 +549,34 @@ class Gateway:
         if stamp is not None and last_event > stamp:
             meta['asOf'] = last_event
         return (200 if stamp is not None else 503), {**meta, 'data': rows}
+
+    def read_symbols(self):
+        catalog = self.cache.snapshot('symbol-catalog')
+        positions = self.cache.snapshot('positions')
+        _, orders = self.cache.read_open_orders(None)
+        active = {
+            row['symbol']
+            for row in (positions['data'] if positions else [])
+            if row.get('symbol') and Decimal(str(row.get('positionAmt', '0'))) != 0
+        }
+        active.update(row['symbol'] for row in orders if row.get('symbol'))
+        listed = {
+            symbol for symbol, status in (catalog['data'] if catalog else {}).items()
+            if status == 'TRADING'
+        }
+        listed.update(active)
+        stamp = catalog['asOf'] if catalog else None
+        stale = stamp is None or epoch_ms() - stamp > CONTRACT_INTERVAL * 1000
+        return 200, {
+            'asOf': stamp,
+            'stale': stale,
+            'pending': catalog is None,
+            'error': '当前合约目录尚未就绪。' if catalog is None else None,
+            'symbols': [
+                {'symbol': symbol, 'active': symbol in active}
+                for symbol in sorted(listed, key=lambda name: (name not in active, name))
+            ],
+        }
 
     def read_history(self, group, symbol, period, force=False):
         if group == 'trades':
@@ -523,7 +667,7 @@ def reference_status(snapshot, now, lifetime, error):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def reply(self, status, payload):
+    def reply(self, status, payload, extra_headers=None):
         body = dumps(payload).encode('utf-8')
         self.send_response(status)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
@@ -531,20 +675,45 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
+        for name, value in (extra_headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         try:
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
 
-    def do_GET(self):
+    def local_request_allowed(self):
         host = f'{HOST}:{self.server.server_port}'
-        if (self.headers.get('Host') != host or
-                self.headers.get('Origin') not in (None, 'http://' + host) or
-                self.headers.get('Sec-Fetch-Site') not in (None, 'none', 'same-origin')):
+        return (self.headers.get('Host') == host and
+                self.headers.get('Origin') in (None, 'http://' + host) and
+                self.headers.get('Sec-Fetch-Site') in (None, 'none', 'same-origin'))
+
+    def read_json_body(self):
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+        except ValueError:
+            return None, 'Content-Length 无效。'
+        if length <= 0 or length > 65_536:
+            return None, '请求体必须为 1 至 65536 字节。'
+        try:
+            payload = json.loads(
+                self.rfile.read(length).decode('utf-8'),
+                parse_float=Decimal,
+            )
+        except (ValueError, ArithmeticError, RecursionError):
+            return None, '请求体不是有效的 UTF-8 JSON。'
+        if not isinstance(payload, dict):
+            return None, '请求体必须是 JSON 对象。'
+        return payload, None
+
+    def do_GET(self):
+        if not self.local_request_allowed():
             return self.reply(403, {'error': '仅接受本机客户端请求。'})
         url = urlsplit(self.path)
         gateway = self.server.gateway
+        if url.path == '/mcp':
+            return self.reply(405, {'error': 'MCP 端点通过 POST 处理请求。'}, {'Allow': 'POST'})
         if url.path in ('/', '/health'):
             return self.reply(*gateway.health())
         if url.path in ('/v1/account', '/v1/positions'):
@@ -553,15 +722,27 @@ class Handler(BaseHTTPRequestHandler):
         symbol = query.get('symbol', [None])[0]
         if symbol is not None and not SYMBOL_PATTERN.fullmatch(symbol):
             return self.reply(400, {'error': 'symbol 必须是有效的合约代码。'})
+        period = query.get('period', ['3month'])[0]
         force = query.get('refresh', ['0'])[0] == '1'
         if url.path == '/v1/live':
             return self.reply(*gateway.read_live(force, wait=query.get('wait') == ['1']))
+        if url.path == '/v1/settings':
+            return self.reply(*gateway.read_settings())
+        if url.path == '/v1/scenario':
+            return self.reply(*gateway.read_scenario(force, wait=query.get('wait') == ['1']))
+        if url.path == '/v1/symbols':
+            return self.reply(*gateway.read_symbols())
         if url.path == '/v1/updates':
             return self.reply(*gateway.read_updates(query.get('cursor', [''])[0]))
         if url.path == '/v1/open-orders':
             return self.reply(*gateway.read_open_orders(symbol, force))
+        if url.path == '/v1/review':
+            if period not in PERIODS:
+                return self.reply(400, {'error': 'period 可选 7day、1month、3month。'})
+            return self.reply(*gateway.read_trade_review(
+                symbol, period, force, request_history=query.get('sync') != ['0'],
+            ))
         if url.path in ('/v1/orders', '/v1/trades', '/v1/trade-stats'):
-            period = query.get('period', ['3month'])[0]
             if period not in PERIODS:
                 return self.reply(400, {'error': 'period 可选 7day、1month、3month。'})
             if url.path == '/v1/orders':
@@ -576,6 +757,63 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(400, {'error': str(error)})
             return self.reply(*gateway.read_trades(symbol, period, force, query=trade_query, bucket=bucket,
                                                    request_history=query.get('sync') != ['0']))
+        return self.reply(404, {'error': '接口不存在。'})
+
+    def do_PUT(self):
+        if not self.local_request_allowed():
+            return self.reply(403, {'error': '仅接受本机客户端请求。'})
+        url = urlsplit(self.path)
+        if url.path != '/v1/settings':
+            return self.reply(404, {'error': '接口不存在。'})
+        payload, error = self.read_json_body()
+        if error:
+            return self.reply(400, {'error': error})
+        query = parse_qs(url.query)
+        return self.reply(*self.server.gateway.write_settings(payload, if_unsaved=query.get('if_unsaved') == ['1']))
+
+    def do_POST(self):
+        if not self.local_request_allowed():
+            return self.reply(403, {'error': '仅接受本机客户端请求。'})
+        path = urlsplit(self.path).path
+        if path == '/mcp':
+            protocol_version = self.headers.get('MCP-Protocol-Version')
+            if protocol_version is not None and protocol_version not in SUPPORTED_PROTOCOL_VERSIONS:
+                return self.reply(400, {'error': 'MCP 协议版本不受支持。'})
+            if self.headers.get_content_type() != 'application/json':
+                return self.reply(415, {'error': 'MCP 请求必须使用 application/json。'})
+            message, error = self.read_json_body()
+            if error:
+                return self.reply(400, {
+                    'jsonrpc': '2.0', 'id': None,
+                    'error': {'code': -32700, 'message': error},
+                })
+            status, response = handle_message(self.server.gateway, message)
+            version = protocol_version or PROTOCOL_VERSION
+            if message.get('method') == 'initialize' and response and 'result' in response:
+                version = response['result']['protocolVersion']
+            if status == 202:
+                self.send_response(202)
+                self.send_header('Content-Length', '0')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('MCP-Protocol-Version', version)
+                self.end_headers()
+                return
+            return self.reply(status, response, {'MCP-Protocol-Version': version})
+        if path not in ('/v1/scenario/calculate', '/v1/scenario/path'):
+            return self.reply(404, {'error': '接口不存在。'})
+        payload, error = self.read_json_body()
+        if error:
+            return self.reply(400, {'error': error})
+        gateway = self.server.gateway
+        if path == '/v1/scenario/calculate':
+            return self.reply(*gateway.calculate_scenario(payload))
+        return self.reply(*gateway.calculate_scenario_path(payload))
+
+    def do_DELETE(self):
+        if not self.local_request_allowed():
+            return self.reply(403, {'error': '仅接受本机客户端请求。'})
+        if urlsplit(self.path).path == '/mcp':
+            return self.reply(405, {'error': 'MCP 端点不分配会话。'}, {'Allow': 'POST'})
         return self.reply(404, {'error': '接口不存在。'})
 
     def log_message(self, *_):
@@ -602,7 +840,10 @@ def main():
         fingerprint = hashlib.sha256(key.encode('ascii')).hexdigest()[:24]
         with ThreadingHTTPServer((HOST, args.port), Handler) as server:
             cache = Cache(args.cache_dir / f'cache-{fingerprint}.sqlite3')
-            gateway = server.gateway = Gateway(BinanceClient(key, secret, ws_proxy=ws_proxy), cache)
+            settings = RiskSettingsStore(args.cache_dir / 'risk-settings.json')
+            gateway = server.gateway = Gateway(
+                BinanceClient(key, secret, ws_proxy=ws_proxy), cache, settings,
+            )
             print(f'币安 U 本位网关 http://{HOST}:{server.server_port}/health', flush=True)
             try:
                 gateway.start()

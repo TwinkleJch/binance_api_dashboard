@@ -6,7 +6,7 @@
 
 本项目是本机只读监控与分析工具，用于查看持仓、保证金风险、委托和成交，不提供下单、改价、撤单或自动交易功能。看板和价格试算仅适用于启用 U 本位联合保证金、且所有非零持仓均为全仓的账户，试算结果是基于当前账户快照、标记价和风险档位的估算。
 
-API 凭据只由本机 Python 进程从 Windows 凭据管理器或环境变量读取，浏览器页面不读取密钥。账户数据、历史记录和 WebSocket 代理配置保存在本机网关缓存目录，不会由项目上传。请勿公开或提交这些运行时文件。
+API 凭据只由本机 Python 进程从 Windows 凭据管理器或环境变量读取，浏览器页面不读取密钥。账户数据、历史记录、风险设置和 WebSocket 代理配置保存在本机网关缓存目录，不会由项目上传。请勿公开或提交这些运行时文件。
 
 ## 目录
 
@@ -32,6 +32,12 @@ API 凭据只由本机 Python 进程从 Windows 凭据管理器或环境变量�
 
 再次双击会复用已响应的服务。要全部停止，在网关和看板各自的命令行窗口按 `Ctrl+C`。
 
+在同一台电脑上使用 Agent 时，单独启动 `binance-gateway/start_gateway.bat` 即可查询账户、试算风险、查委托、统计成交和查看成交复盘。Codex CLI 通过以下命令添加网关，其他支持 Streamable HTTP 的 MCP 客户端可填同一个 URL。升级后先重启旧网关。 [Agent 接入与试算示例](binance-gateway/AGENT_API.md)
+
+~~~powershell
+codex mcp add binance-dashboard --url http://127.0.0.1:8766/mcp
+~~~
+
 也可以分别运行 [start_gateway.bat](binance-gateway/start_gateway.bat) 和 [start_dashboard.bat](binance-web/start_dashboard.bat)，或从根目录在两个终端中依次运行以下命令。
 
 ~~~powershell
@@ -43,7 +49,7 @@ macOS 和 Linux 可用环境变量提供凭据。在项目根目录为两个终�
 
 ## 风险设置与离线试算
 
-打开看板右上角「风险设置」，可以填写起始缓冲和入金线，单位都是 USD。起始缓冲是线性强平进度的计算基准。入金线是剩余缓冲的提醒阈值。两项初始为空，填写后保存在当前浏览器的本地存储中，实时看板和价格试算共用。账户保证金比率和强平触线判定始终按账户数据计算。
+打开看板右上角「风险设置」，可以填写起始缓冲和入金线，单位都是 USD。起始缓冲是线性强平进度的计算基准。入金线是剩余缓冲的提醒阈值。两项初始为空，连接本机网关后保存在网关缓存目录的 `risk-settings.json`，实时看板、价格试算和 Agent 共用。网关尚未保存时，原浏览器打开 Web 看板会自动迁移旧值。直接打开离线快照时，设置只保存在当前浏览器。
 
 想先体验试算，可下载[模拟快照](binance-web/examples/scenario-demo.json)，直接用浏览器打开项目里的 `binance-web/binance-um-scenario.html`，点击「载入快照」并选择该 JSON。样本使用虚构账户数据，整个过程可离线完成。用已连接账户试算时，页面会显示美元折算价和维持保证金档位的更新时间及有效状态。
 
@@ -55,8 +61,9 @@ macOS 和 Linux 可用环境变量提供凭据。在项目根目录为两个终�
 
 ## 验证
 
-从项目根目录运行网关测试。
+从项目根目录运行网关和 Web 兼容性测试。
 
 ~~~powershell
 python -m unittest discover -s binance-gateway -v
+python -m unittest discover -s binance-web -v
 ~~~

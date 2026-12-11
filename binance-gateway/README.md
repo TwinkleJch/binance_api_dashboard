@@ -2,6 +2,8 @@
 
 网关进程常驻本机，维护币安用户数据流和持仓标记价流。脚本和应用通过 HTTP 读取快照与变更。将本目录复制到其他位置后也可单独运行。
 
+供 Agent 调用的完整接口说明见 [AGENT_API.md](AGENT_API.md)。
+
 ## 启动
 
 使用 Python 3.10 或更高版本。在本目录运行以下命令。
@@ -17,6 +19,8 @@ python gateway.py
 
 公开和私有 WebSocket 可以通过 `data/ws-proxy.txt` 指定 HTTP CONNECT 代理，文件中填一行代理 URL。环境变量 `BINANCE_WSS_PROXY` 可覆盖该设置。
 
+本机 Agent 可连接 `http://127.0.0.1:8766/mcp` 查询账户、委托、成交和试算。只需启动网关，升级后要重启正在运行的旧进程。 [MCP 接入和调用示例](AGENT_API.md)
+
 ## 本地接口
 
 ```powershell
@@ -25,17 +29,26 @@ Invoke-RestMethod "http://127.0.0.1:8766/v1/positions"
 Invoke-RestMethod "http://127.0.0.1:8766/v1/orders?symbol=BTCUSDT&period=3month"
 ```
 
-| GET 路径 | 返回内容 |
+| 方法与路径 | 返回内容 |
 | --- | --- |
-| `/health` | 私有流状态、最后一次用户事件和标记价时间、各快照状态 |
-| `/v1/account` | 币安账户快照，含保证金余额、维持保证金、未实现盈亏和资产余额 |
-| `/v1/positions` | 非零 U 本位持仓，含校准时的标记价、开仓价和仓位方向 |
-| `/v1/live` | 同一次校准的账户与持仓，以及估算所需的保证金设置、档位、折算价和参数有效状态 |
-| `/v1/updates?cursor=…` | 共享变更流，返回更新游标、账户样本、标记价或委托成交变更通知 |
-| `/v1/open-orders` | 普通和条件挂单，可选 `symbol` 过滤 |
-| `/v1/orders?symbol=BTCUSDT` | 指定合约的普通和条件委托 |
-| `/v1/trades` | U 本位逐笔成交，可选 `symbol`、分页、筛选和排序 |
-| `/v1/trade-stats` | 从 SQLite 按北京时间及合约汇总成交额、已实现盈亏和手续费 |
+| `GET /health` | 私有流状态、最后一次用户事件和标记价时间、各快照状态 |
+| `GET /v1/account` | 币安账户快照，含保证金余额、维持保证金、未实现盈亏和资产余额 |
+| `GET /v1/positions` | 非零 U 本位持仓，含校准时的标记价、开仓价和仓位方向 |
+| `GET /v1/live` | 同一次校准的账户与持仓、实时风险、估值基准和输入有效状态 |
+| `GET /v1/symbols` | 当前可交易合约目录和有持仓或挂单的合约 |
+| `GET /v1/settings`、`PUT /v1/settings` | 读取或保存看板与 Agent 共用的起始缓冲和入金线 |
+| `GET /v1/scenario` | 可用于看板风险试算的账户快照 |
+| `POST /v1/scenario/calculate` | 试算一个或多个价格及模拟加仓 |
+| `POST /v1/scenario/path` | 试算多段价格变化和逐级模拟加仓 |
+| `GET /v1/updates?cursor=…` | 共享变更流，返回更新游标、账户样本、标记价或委托成交变更通知 |
+| `GET /v1/open-orders` | 普通和条件挂单，可选 `symbol` 过滤 |
+| `GET /v1/orders?symbol=BTCUSDT` | 指定合约的普通和条件委托 |
+| `GET /v1/trades` | U 本位逐笔成交，可选 `symbol`、分页、筛选和排序 |
+| `GET /v1/trade-stats` | 从 SQLite 按北京时间及合约汇总成交额、已实现盈亏和手续费 |
+| `GET /v1/review?symbol=BTCUSDT` | 看板成交复盘的订单聚合标记和净持仓曲线 |
+| `POST /mcp` | MCP 工具发现和调用 |
+
+风险设置保存在 `data/risk-settings.json`，此文件与缓存数据库一样属于本机运行数据。单次试算和价格路径试算只影响计算结果，不会向币安提交订单。
 
 成交页面从本机 SQLite 按页读取记录。网关通过币安收入历史发现近 3 个月的活动合约，再逐个调用必须带 `symbol` 的 U 本位成交历史接口。同步追补新增时段和缺口，补查尾部时回看约两分钟，用合约和成交 ID 去重。新的私有流成交会立即入库。委托省略 `symbol` 时汇总本机缓存，指定合约后按需补查该合约历史。成交历史查询最多使用七天窗口，单个时间段过满时会继续拆分，直到接口完整返回或状态标记为 `partial`。当前持仓、挂单和收入记录会登记活动合约，其他合约可手动查询。REST 成交和收入历史最多回溯约 3 个月。历史及统计接口支持 `period=7day`、`1month`、`3month`，默认 3 个月。
 
