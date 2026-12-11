@@ -1,6 +1,6 @@
 # Binance API Dashboard
 
-本机运行的币安 U 本位只读项目，包含实时保证金看板、价格试算、委托单和成交明细。看板和价格试算仅支持全仓联合保证金模式。
+本机运行的币安 U 本位只读项目，包含实时保证金看板、价格试算、委托单、成交明细和成交复盘。看板和价格试算仅支持全仓联合保证金模式。
 
 ## 范围与数据边界
 
@@ -15,13 +15,20 @@ API 凭据只由本机 Python 进程从 Windows 凭据管理器或环境变量�
 
 ## 启动
 
-首次部署使用 Python 3.10 或更高版本。在项目根目录安装网关依赖。
+1. 安装 Python 3.10 或更高版本，确保 `python --version` 可用。在项目根目录安装网关依赖。
 
-~~~powershell
-python -m pip install -r .\binance-gateway\requirements.txt
-~~~
+   ~~~powershell
+   python -m pip install -r .\binance-gateway\requirements.txt
+   ~~~
 
-在 Windows 上双击项目根目录的 [start_all.bat](start_all.bat)。它先启动网关，再启动 Web 看板。两个本地接口都可访问后，默认浏览器会打开[实时看板](http://127.0.0.1:8765/live)。网关连接币安并同步数据的状态可以在[网关健康检查](http://127.0.0.1:8766/health)查看。
+2. 在币安创建 HMAC API Key，启用读取权限并关闭交易、提现和划转权限。有固定网络出口时可配置 IP 白名单。在 Windows 上运行下面的命令，将凭据保存到本机凭据管理器。也可以在启动进程的环境中设置 `BINANCE_API_KEY` 和 `BINANCE_API_SECRET`。
+
+   ~~~powershell
+   python .\binance-gateway\gateway.py --configure
+   ~~~
+
+3. 在 Windows 上双击项目根目录的 [start_all.bat](start_all.bat)。它依次启动网关和 Web 看板，随后在默认浏览器打开[实时看板](http://127.0.0.1:8765/live)。
+4. 打开[网关健康检查](http://127.0.0.1:8766/health)，确认 `ready` 为 `true`、`stream.state` 为 `connected`。`ready` 检查的是账户、持仓和挂单快照。历史成交仍可能在后台补查，进度可在成交页的「历史覆盖」查看。连接出错时可查阅[本机连接与维护](binance-web/docs/binance-local-connectivity.md)。
 
 再次双击会复用已响应的服务。要全部停止，在网关和看板各自的命令行窗口按 `Ctrl+C`。
 
@@ -32,7 +39,19 @@ python .\binance-gateway\gateway.py
 python .\binance-web\binance_um_live.py
 ~~~
 
-凭据通过 Windows 凭据管理器或环境变量提供，配置步骤见[网关说明](binance-gateway/README.md)和[看板说明](binance-web/README.md)。网关的 SQLite 缓存和 WebSocket 代理配置位于 binance-gateway/data/。连接路径、刷新状态与故障排查见[本机连接与维护](binance-web/docs/binance-local-connectivity.md)。
+macOS 和 Linux 可用环境变量提供凭据。在项目根目录为两个终端分别运行 `python binance-gateway/gateway.py` 和 `python binance-web/binance_um_live.py`。SQLite 缓存和 WebSocket 代理配置位于 `binance-gateway/data/`。更多参数见[网关说明](binance-gateway/README.md)。
+
+## 风险设置与离线试算
+
+打开看板右上角「风险设置」，可以填写起始缓冲和入金线，单位都是 USD。起始缓冲是线性强平进度的计算基准。入金线是剩余缓冲的提醒阈值。两项初始为空，填写后保存在当前浏览器的本地存储中，实时看板和价格试算共用。账户保证金比率和强平触线判定始终按账户数据计算。
+
+想先体验试算，可下载[模拟快照](binance-web/examples/scenario-demo.json)，直接用浏览器打开项目里的 `binance-web/binance-um-scenario.html`，点击「载入快照」并选择该 JSON。样本使用虚构账户数据，整个过程可离线完成。用已连接账户试算时，页面会显示美元折算价和维持保证金档位的更新时间及有效状态。
+
+## 成交与复盘
+
+[成交明细](http://127.0.0.1:8765/trades)按每页 50 笔读取 SQLite 缓存，支持按方向和字段筛选、排序。页面分别显示最新成交时间与历史核对覆盖。全合约视图以币安收入记录和已知活动合约为范围，可手动补查指定合约。REST 在缓存基础上补查新时段和缺口，补查尾部时回看最近约两分钟并去重。
+
+[成交复盘](http://127.0.0.1:8765/review)可按合约和时间范围查看成交价格、买卖时点、成交数量及持仓净量变化。同一订单的多次成交合并成一个标记，横坐标取末笔成交的北京时间，价格按成交数量加权。标记重叠时会沿价格轴错开，并用引线标出成交均价。净持仓阶梯线以账户持仓为基准，按逐笔成交回推。历史覆盖有缺口或账户待校准时，页面会标明净持仓待核对。
 
 ## 验证
 
