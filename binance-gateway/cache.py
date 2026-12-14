@@ -3,8 +3,12 @@
 import json
 import sqlite3
 import threading
-from contextlib import closing
+from collections import OrderedDict
+from concurrent.futures import Future
+from contextlib import closing, contextmanager
+from copy import deepcopy
 from decimal import Decimal
+from pathlib import Path
 
 from trade_reports import (CommissionTotals, DecimalSum, decimal_compare, read_trade_page,
                            read_trade_statistics)
@@ -14,6 +18,7 @@ ORDER_GROUPS = ('ordinary', 'conditional')
 OPEN_STATUSES = {'NEW', 'PARTIALLY_FILLED', 'TRIGGERING', 'EXECUTING'}
 DAY_MS = 86_400_000
 ALL_SYMBOLS = ''
+ACTIVITY_CACHE_SIZE = 8
 
 
 def dumps(value):
@@ -122,13 +127,141 @@ def missing_ranges(covered, start, end):
         yield start, end
 
 
-class Cache:
-    def __init__(self, path):
+class CacheReader:
+    def __init__(self, db):
+        self.db = db
         self.lock = threading.RLock()
-        self.db = sqlite3.connect(path, check_same_thread=False)
-        self.db.create_aggregate('decimal_sum', 1, DecimalSum)
-        self.db.create_aggregate('commission_totals', 2, CommissionTotals)
-        self.db.create_collation('DECIMAL', decimal_compare)
+
+    def snapshot(self, name):
+        with self.lock, closing(self.db.execute('SELECT as_of, json FROM snapshots WHERE name = ?', (name,))) as query:
+            row = query.fetchone()
+            return {'asOf': row[0], 'data': json.loads(row[1])} if row else None
+
+    def ranges(self, kind, symbol, start, end):
+        scope = symbol or ALL_SYMBOLS
+        with self.lock:
+            rows = self.db.execute('''
+                SELECT first_ms, last_ms FROM coverage
+                WHERE kind=? AND symbol=? AND last_ms>=? AND first_ms<=? ORDER BY first_ms
+            ''', (kind, scope, start, end)).fetchall()
+        merged = []
+        for first, last in rows:
+            first, last = max(start, first), min(end, last)
+            if merged and first <= merged[-1][1] + 1:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], last))
+            else:
+                merged.append((first, last))
+        return merged
+
+    def shared_ranges(self, kind, symbols, start, end):
+        symbols = tuple(dict.fromkeys(symbols))
+        if not symbols:
+            return []
+        placeholders = ', '.join('?' for _ in symbols)
+        with self.lock:
+            rows = self.db.execute(f'''
+                SELECT symbol, first_ms, last_ms FROM coverage
+                WHERE kind=? AND symbol IN ({placeholders})
+                AND last_ms>=? AND first_ms<=? ORDER BY symbol, first_ms
+            ''', (kind, *symbols, start, end)).fetchall()
+        coverage = {symbol: [] for symbol in symbols}
+        for symbol, first, last in rows:
+            first, last = max(start, first), min(end, last)
+            ranges = coverage[symbol]
+            if ranges and first <= ranges[-1][1] + 1:
+                ranges[-1] = (ranges[-1][0], max(ranges[-1][1], last))
+            else:
+                ranges.append((first, last))
+        if any(not ranges for ranges in coverage.values()):
+            return []
+        shared = coverage[symbols[0]]
+        for symbol in symbols[1:]:
+            shared = intersect_ranges(shared, coverage[symbol])
+            if not shared:
+                break
+        return shared
+
+    def read_trade_page(self, start, end, symbol, query):
+        with self.lock:
+            return read_trade_page(self.db, start, end, symbol, query)
+
+    def read_records(self, kinds, symbol, start, end):
+        placeholders = ', '.join('?' for _ in kinds)
+        symbol_clause = ' AND symbol=?' if symbol is not None else ''
+        params = (*kinds, start, end) if symbol is None else (*kinds, start, end, symbol)
+        with self.lock:
+            result = self.db.execute(f'''
+                SELECT json FROM records WHERE kind IN ({placeholders})
+                AND created BETWEEN ? AND ?{symbol_clause} ORDER BY updated DESC, id DESC
+            ''', params).fetchall()
+        return [json.loads(row[0]) for row in result]
+
+
+class TradeReport(CacheReader):
+    def __init__(self, db, cache, start, end):
+        super().__init__(db)
+        self.cache = cache
+        self.start, self.end = start, end
+        with cache.lock:
+            version = cache.trade_version()
+            self.bounds = db.execute('''
+                SELECT (SELECT MIN(created) FROM records WHERE kind='trade' AND created BETWEEN ?1 AND ?2),
+                       (SELECT MAX(created) FROM records WHERE kind='trade' AND created BETWEEN ?1 AND ?2)
+            ''', (start, end)).fetchone()
+            self.key = (version, self.bounds) if version == cache.trade_version() else object()
+
+    def activity(self):
+        if self.bounds[0] is None:
+            return []
+        entries = self.cache.trade_activity_cache
+        with self.cache.lock:
+            if self.key in entries:
+                entries.move_to_end(self.key)
+                return entries[self.key].copy()
+        activity = self.db.execute('''
+            SELECT symbol,
+                   (SELECT COUNT(*) FROM records WHERE kind='trade' AND symbol=active.symbol
+                    AND created BETWEEN ?1 AND ?2) AS trades,
+                   (SELECT MAX(created) FROM records WHERE kind='trade' AND symbol=active.symbol
+                    AND created BETWEEN ?1 AND ?2)
+            FROM (SELECT DISTINCT symbol FROM records WHERE kind='trade' AND created BETWEEN ?1 AND ?2) active
+            ORDER BY trades DESC, symbol
+        ''', self.bounds).fetchall()
+        with self.cache.lock:
+            entries[self.key] = activity
+            if len(entries) > ACTIVITY_CACHE_SIZE:
+                entries.popitem(last=False)
+        return activity.copy()
+
+    def statistics(self, symbol, query, bucket):
+        key = (self.key, symbol, bucket, query.page, query.limit, query.side, query.sort,
+               query.order, tuple(sorted(query.filters.items())))
+        flights = self.cache.statistics_flights
+        with self.cache.lock:
+            pending = flights.get(key)
+            if pending is None:
+                flights[key] = future = Future()
+        if pending is not None:
+            return deepcopy(pending.result())
+        try:
+            result = read_trade_statistics(self.db, self.start, self.end, symbol, query, bucket)
+            future.set_result(deepcopy(result))
+            return result
+        except BaseException as error:
+            future.set_exception(error)
+            raise
+        finally:
+            with self.cache.lock:
+                del flights[key]
+
+
+class Cache(CacheReader):
+    def __init__(self, path):
+        super().__init__(sqlite3.connect(path, check_same_thread=False))
+        self.statistics_flights = {}
+        self.trade_activity_cache = OrderedDict()
+        self.trade_revision = 0
+        self._configure_trade_queries(self.db)
         self.db.execute('PRAGMA journal_mode=WAL')
         self.db.executescript('''
             CREATE TABLE IF NOT EXISTS snapshots (
@@ -147,18 +280,21 @@ class Cache:
                 PRIMARY KEY (kind, symbol, first_ms)
             );
         ''')
+        filename = self.db.execute('PRAGMA database_list').fetchone()[2]
+        self.report_uri = Path(filename).as_uri() + '?mode=ro' if filename else None
         previous = self.snapshot('open-orders')
         self.open_orders = {record_key(row): row for row in previous['data']} if previous else {}
         self.order_changes = None
 
+    @staticmethod
+    def _configure_trade_queries(db):
+        db.create_aggregate('decimal_sum', 1, DecimalSum)
+        db.create_aggregate('commission_totals', 2, CommissionTotals)
+        db.create_collation('DECIMAL', decimal_compare)
+
     def close(self):
         with self.lock:
             self.db.close()
-
-    def snapshot(self, name):
-        with self.lock, closing(self.db.execute('SELECT as_of, json FROM snapshots WHERE name = ?', (name,))) as query:
-            row = query.fetchone()
-            return {'asOf': row[0], 'data': json.loads(row[1])} if row else None
 
     def _save_snapshot(self, name, stamp, data):
         self.db.execute('REPLACE INTO snapshots VALUES (?, ?, ?)', (name, stamp, dumps(data)))
@@ -231,51 +367,9 @@ class Cache:
             merged = row
         self.db.execute('REPLACE INTO records VALUES (?, ?, ?, ?, ?, ?)',
                         (*key, merged['time'], merged['updateTime'], dumps(merged)))
+        if key[0] == 'trade':
+            self.trade_revision += 1
         return merged
-
-    def ranges(self, kind, symbol, start, end):
-        scope = symbol or ALL_SYMBOLS
-        with self.lock:
-            rows = self.db.execute('''
-                SELECT first_ms, last_ms FROM coverage
-                WHERE kind=? AND symbol=? AND last_ms>=? AND first_ms<=? ORDER BY first_ms
-            ''', (kind, scope, start, end)).fetchall()
-        merged = []
-        for first, last in rows:
-            first, last = max(start, first), min(end, last)
-            if merged and first <= merged[-1][1] + 1:
-                merged[-1] = (merged[-1][0], max(merged[-1][1], last))
-            else:
-                merged.append((first, last))
-        return merged
-
-    def shared_ranges(self, kind, symbols, start, end):
-        symbols = tuple(dict.fromkeys(symbols))
-        if not symbols:
-            return []
-        placeholders = ', '.join('?' for _ in symbols)
-        with self.lock:
-            rows = self.db.execute(f'''
-                SELECT symbol, first_ms, last_ms FROM coverage
-                WHERE kind=? AND symbol IN ({placeholders})
-                AND last_ms>=? AND first_ms<=? ORDER BY symbol, first_ms
-            ''', (kind, *symbols, start, end)).fetchall()
-        coverage = {symbol: [] for symbol in symbols}
-        for symbol, first, last in rows:
-            first, last = max(start, first), min(end, last)
-            ranges = coverage[symbol]
-            if ranges and first <= ranges[-1][1] + 1:
-                ranges[-1] = (ranges[-1][0], max(ranges[-1][1], last))
-            else:
-                ranges.append((first, last))
-        if any(not ranges for ranges in coverage.values()):
-            return []
-        shared = coverage[symbols[0]]
-        for symbol in symbols[1:]:
-            shared = intersect_ranges(shared, coverage[symbol])
-            if not shared:
-                break
-        return shared
 
     def save_history(self, kind, symbol, rows, start, end, *, covered):
         with self.lock, self.db:
@@ -294,31 +388,29 @@ class Cache:
                     start, end = min(start, bounds[0]), max(end, bounds[1])
                 self.db.execute('INSERT INTO coverage VALUES (?, ?, ?, ?)', (kind, scope, start, end))
 
-    def trade_activity(self, start, end):
-        with self.lock, closing(self.db.execute('''
-            SELECT symbol, COUNT(*), MAX(created) FROM records WHERE kind = 'trade' AND created BETWEEN ? AND ?
-            GROUP BY symbol ORDER BY COUNT(*) DESC, symbol
-        ''', (start, end))) as query:
-            return query.fetchall()
-
-    def read_trade_page(self, start, end, symbol, query):
+    def trade_version(self):
         with self.lock:
-            return read_trade_page(self.db, start, end, symbol, query)
+            return self.trade_revision, self.db.execute('PRAGMA data_version').fetchone()[0]
+
+    @contextmanager
+    def trade_report(self, start, end):
+        if self.report_uri is None:
+            with self.lock:
+                yield TradeReport(self.db, self, start, end)
+            return
+        with closing(sqlite3.connect(self.report_uri, uri=True)) as db, db:
+            self._configure_trade_queries(db)
+            db.execute('PRAGMA query_only=ON')
+            db.execute('BEGIN')
+            yield TradeReport(db, self, start, end)
+
+    def trade_activity(self, start, end):
+        with self.trade_report(start, end) as report:
+            return report.activity()
 
     def read_trade_statistics(self, start, end, symbol, query, bucket):
-        with self.lock:
-            return read_trade_statistics(self.db, start, end, symbol, query, bucket)
-
-    def read_records(self, kinds, symbol, start, end):
-        placeholders = ', '.join('?' for _ in kinds)
-        symbol_clause = ' AND symbol=?' if symbol is not None else ''
-        params = (*kinds, start, end) if symbol is None else (*kinds, start, end, symbol)
-        with self.lock:
-            result = self.db.execute(f'''
-                SELECT json FROM records WHERE kind IN ({placeholders})
-                AND created BETWEEN ? AND ?{symbol_clause} ORDER BY updated DESC, id DESC
-            ''', params).fetchall()
-        return [json.loads(row[0]) for row in result]
+        with self.trade_report(start, end) as report:
+            return report.statistics(symbol, query, bucket)
 
     def unfinished_order_times(self, kind, symbol, start, end):
         placeholders = ', '.join('?' for _ in OPEN_STATUSES)

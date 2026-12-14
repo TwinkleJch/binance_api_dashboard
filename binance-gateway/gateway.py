@@ -606,17 +606,17 @@ class Gateway:
             stream_connected = self.stream['state'] == 'connected'
             stream_error = self.stream['error']
         start, settled_end = history_start(now, days), now - TRADE_SETTLE_MS
-        with self.cache.lock:
-            activity = self.cache.trade_activity(start, end)
+        with self.cache.trade_report(start, end) as report:
+            activity = report.activity()
             latest = max((stamp for name, _, stamp in activity if symbol is None or name == symbol), default=None)
             if symbol is None:
-                discovered = sorted({name for name, _, _ in activity} | self.history.known_trade_symbols(start))
-                discovery = self.cache.ranges(TRADE_SYMBOLS, None, start, settled_end)
-                checked = self.cache.shared_ranges('trade', discovered, start, settled_end) if discovered else discovery
+                discovered = sorted({name for name, _, _ in activity} | self.history.known_trade_symbols(start, report))
+                discovery = report.ranges(TRADE_SYMBOLS, None, start, settled_end)
+                checked = report.shared_ranges('trade', discovered, start, settled_end) if discovered else discovery
                 ranges = intersect_ranges(discovery, checked)
             else:
                 discovered = [symbol]
-                ranges = self.cache.ranges('trade', symbol, start, settled_end)
+                ranges = report.ranges('trade', symbol, start, settled_end)
             gaps = list(missing_ranges(ranges, start, settled_end))
             if request_history or force:
                 if symbol is None:
@@ -628,15 +628,15 @@ class Gateway:
 
             pagination = None
             if bucket:
-                rows, pagination = self.cache.read_trade_statistics(start, end, symbol, query, bucket)
-                snapshot = self.cache.snapshot('trade-assets')
+                rows, pagination = report.statistics(symbol, query, bucket)
+                snapshot = report.snapshot('trade-assets')
                 assets = snapshot['data'] if snapshot else {}
                 for row in rows:
                     row.update(assets.get(row['symbol'], {'quoteAsset': None, 'marginAsset': None}))
             elif query:
-                rows, pagination = self.cache.read_trade_page(start, end, symbol, query)
+                rows, pagination = report.read_trade_page(start, end, symbol, query)
             else:
-                rows = self.cache.read_records(('trade',), symbol, start, end)
+                rows = report.read_records(('trade',), symbol, start, end)
         result = {'symbol': symbol, 'period': period, 'from': start, 'to': end, 'latestTradeAt': latest,
                   'symbols': [{'symbol': name, 'count': count} for name, count, _ in activity],
                   'streamConnected': stream_connected, 'streamError': stream_error,

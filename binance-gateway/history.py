@@ -194,8 +194,8 @@ class History:
                 for symbol in sorted(cached | self.known_trade_symbols(start)):
                     self.request('trades', symbol, days, force=True)
 
-    def known_trade_symbols(self, start):
-        snapshot = self.cache.snapshot(TRADE_SYMBOLS)
+    def known_trade_symbols(self, start, reader=None):
+        snapshot = (reader or self.cache).snapshot(TRADE_SYMBOLS)
         if not snapshot:
             return set()
         return {symbol for symbol, seen_at in snapshot['data'].items() if seen_at >= start}

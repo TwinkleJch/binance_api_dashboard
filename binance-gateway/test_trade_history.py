@@ -1,10 +1,14 @@
+import sqlite3
+import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
-from unittest.mock import Mock
+from pathlib import Path
+from unittest.mock import Mock, patch
 
-from cache import Cache, DAY_MS, trade_row
+from cache import Cache, DAY_MS, order_row, trade_row
 from gateway import Gateway
 from history import LIMIT, TRADE_OVERLAP_MS, TRADE_SETTLE_MS, WINDOW_MS, history_start
 from trade_reports import TradeQuery
@@ -229,6 +233,51 @@ class TradeHistoryTest(unittest.TestCase):
         self.assertEqual(groups(sort='realizedPnl'), [other, older, newer, missing])
         self.assertEqual(groups(sort='realizedPnl', order='asc', page='2', limit='2'), [older, missing])
 
+    def test_activity_cache_refreshes_after_trade_history_changes(self):
+        cache = Cache(':memory:')
+        self.addCleanup(cache.close)
+        start, end = 1_800_000_000_000, 1_800_000_000_100
+        cache.save_history('trade', 'BTCUSDT', [
+            trade_row({'symbol': 'BTCUSDT', 'id': 1, 'orderId': 10, 'time': start}),
+            trade_row({'symbol': 'BTCUSDT', 'id': 2, 'orderId': 11, 'time': end}),
+        ], start, end, covered=True)
+        cache.save_history('trade', 'ETHUSDT', [
+            trade_row({'symbol': 'ETHUSDT', 'id': 3, 'orderId': 12, 'time': end + 1}),
+        ], start, end + 1, covered=True)
+        statements = []
+        cache.db.set_trace_callback(statements.append)
+
+        self.assertEqual(cache.trade_activity(start - 1, end), [('BTCUSDT', 2, end)])
+        cache.save_account(end, {'balance': '3'}, [])
+        self.assertEqual(cache.trade_activity(start, end), [('BTCUSDT', 2, end)])
+        self.assertEqual(sum('COUNT(*)' in sql for sql in statements), 1)
+        self.assertEqual(cache.trade_activity(start + 1, end + 1), [
+            ('BTCUSDT', 1, end), ('ETHUSDT', 1, end + 1),
+        ])
+
+        cache.save_history('trade', 'XRPUSDT', [trade_row({
+            'symbol': 'XRPUSDT', 'id': 4, 'orderId': 13, 'time': end + 1,
+        })], start, end + 1, covered=True)
+
+        self.assertEqual(cache.trade_activity(start + 1, end + 1), [
+            ('BTCUSDT', 1, end), ('ETHUSDT', 1, end + 1), ('XRPUSDT', 1, end + 1),
+        ])
+        self.assertEqual(cache.trade_activity(end + 2, end + 3), [])
+
+    def test_stream_trade_and_history_correction_refresh_activity_at_unchanged_boundaries(self):
+        cache = Cache(':memory:')
+        self.addCleanup(cache.close)
+        rows = [trade_row({'symbol': 'BTCUSDT', 'id': stamp, 'orderId': 1, 'time': stamp})
+                for stamp in (100, 200)]
+        cache.save_history('trade', 'BTCUSDT', rows, 100, 200, covered=True)
+        self.assertEqual(cache.trade_activity(100, 200), [('BTCUSDT', 2, 200)])
+        order = order_row('ordinary', {'symbol': 'ETHUSDT', 'orderId': 2, 'time': 150, 'status': 'FILLED'})
+        fill = trade_row({'symbol': 'ETHUSDT', 'id': 3, 'orderId': 2, 'time': 150})
+        cache.apply_event(order, fill)
+        self.assertEqual(cache.trade_activity(100, 200), [('BTCUSDT', 2, 200), ('ETHUSDT', 1, 150)])
+        cache.save_history('trade', 'ETHUSDT', [trade_row({**fill, 'time': 180})], 100, 200, covered=True)
+        self.assertEqual(cache.trade_activity(100, 200), [('BTCUSDT', 2, 200), ('ETHUSDT', 1, 180)])
+
     def test_shared_ranges_reports_only_time_covered_for_every_symbol(self):
         cache = Cache(':memory:')
         cache.save_history('trade', 'BTCUSDC', [], 100, 300, covered=True)
@@ -238,3 +287,146 @@ class TradeHistoryTest(unittest.TestCase):
         self.assertEqual(cache.ranges('trade', 'BTCUSDC', 0, 700), [(100, 300)])
         self.assertEqual(cache.shared_ranges('trade', ['BTCUSDC', 'ETHUSDC'], 0, 700), [(200, 300)])
         cache.close()
+
+
+class TradeReportTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.interrupt = threading.Event()
+        self.aggregations = []
+        connect = sqlite3.connect
+
+        def traced_connection(*args, **kwargs):
+            connection = connect(*args, **kwargs)
+            connection.set_trace_callback(self.trace)
+            if kwargs.get('uri'):
+                connection.set_progress_handler(self.interrupt.is_set, 1)
+            return connection
+
+        tracing = patch('sqlite3.connect', traced_connection)
+        tracing.start()
+        self.addCleanup(tracing.stop)
+        self.path = Path(directory.name) / 'cache #1.sqlite3'
+        self.cache = Cache(self.path)
+        self.now = 1_800_000_000_000
+        self.client = Mock()
+        self.client.exchange_ms.return_value = self.now
+        self.gateway = Gateway(self.client, self.cache)
+        self.addCleanup(self.gateway.close)
+        self.save_trade('BTCUSDT', 1, '12.50')
+
+    def save_trade(self, symbol, ident, amount):
+        row = trade_row({'symbol': symbol, 'id': ident, 'orderId': 10, 'time': self.now - 5000,
+                         'quoteQty': amount, 'commission': '0.01', 'commissionAsset': 'USDT'})
+        self.cache.save_history('trade', symbol, [row], self.now - DAY_MS, self.now, covered=True)
+
+    def trace(self, statement):
+        if 'decimal_sum(' in statement:
+            self.aggregations.append(statement)
+            if len(self.aggregations) == 1:
+                self.entered.set()
+                self.release.wait(5)
+
+    def statistics(self, **options):
+        query = TradeQuery.from_params({key: [value] for key, value in options.items()}, statistics=True)
+        status, result = self.gateway.read_trades(None, '7day', query=query, bucket='symbol', request_history=False)
+        self.assertEqual(status, 200)
+        return result
+
+    def test_report_keeps_one_snapshot_while_live_reads_and_writes_continue(self):
+        def update():
+            self.cache.save_account(self.now, {'balance': '5'}, [])
+            self.save_trade('ETHUSDT', 2, '0.20')
+            self.cache.save_history('trade-symbols', None, [], self.now - DAY_MS, self.now, covered=True)
+            self.cache.save_snapshot('trade-assets', self.now, {'BTCUSDT': {'quoteAsset': 'USDT'}})
+            return self.gateway.read_snapshot('account')
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            report = pool.submit(self.statistics, sort='quoteQty')
+            try:
+                self.assertTrue(self.entered.wait(2))
+                status, account = pool.submit(update).result(timeout=2)
+                self.assertEqual((status, account['data']), (200, {'balance': '5'}))
+            finally:
+                self.release.set()
+            before = report.result(timeout=2)
+        self.assertEqual(before['pagination']['total'], 1)
+        self.assertEqual(before['symbols'], [{'symbol': 'BTCUSDT', 'count': 1}])
+        self.assertEqual([row['quoteQty'] for row in before['data']], ['12.50'])
+        self.assertIsNone(before['data'][0]['quoteAsset'])
+        self.assertEqual(before['history']['coveredRanges']['trade'], [])
+        after = self.statistics(sort='quoteQty')
+        self.assertEqual(after['pagination']['total'], 2)
+        self.assertEqual([row['quoteQty'] for row in after['data']], ['12.50', '0.20'])
+        self.assertEqual(after['data'][0]['quoteAsset'], 'USDT')
+        self.assertEqual(after['history']['coveredRanges']['trade'], [(self.now - DAY_MS, self.now - TRADE_SETTLE_MS)])
+
+    def overlapping_statistics(self, *, interrupt=False):
+        waiting = threading.Event()
+
+        class ObservedFuture(Future):
+            def result(self, timeout=None):
+                waiting.set()
+                return super().result(timeout=2)
+
+        with patch('cache.Future', ObservedFuture), ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(self.statistics, sort='quoteQty')
+            try:
+                self.assertTrue(self.entered.wait(2))
+                self.client.exchange_ms.return_value = self.now + 25
+                second = pool.submit(self.statistics, sort='quoteQty')
+                self.assertTrue(waiting.wait(2))
+                if interrupt:
+                    self.interrupt.set()
+            finally:
+                self.release.set()
+        return first, second
+
+    def test_identical_concurrent_statistics_run_one_aggregation(self):
+        results = [request.result() for request in self.overlapping_statistics()]
+        self.assertEqual(len(self.aggregations), 1)
+        self.assertEqual(results[1]['to'], self.now + 25)
+        self.assertEqual(results[0]['data'], results[1]['data'])
+        self.assertEqual(results[0]['data'][0]['count'], 1)
+        results[0]['data'][0]['fees'][0]['amount'] = '0'
+        self.assertEqual(results[1]['data'][0]['fees'][0]['amount'], '0.01')
+
+    def test_interrupted_aggregation_releases_waiters_and_allows_retry(self):
+        requests = self.overlapping_statistics(interrupt=True)
+        self.interrupt.clear()
+        for request in requests:
+            with self.assertRaises(sqlite3.OperationalError):
+                request.result()
+        self.assertEqual(self.statistics(sort='quoteQty')['data'][0]['quoteQty'], '12.50')
+        self.assertEqual(len(self.aggregations), 2)
+
+    def test_filter_and_revised_trade_do_not_join_an_older_aggregation(self):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            original = pool.submit(self.statistics)
+            try:
+                self.assertTrue(self.entered.wait(2))
+                filtered = pool.submit(self.statistics, **{'filter.quoteQty': '>13'}).result(timeout=2)
+                self.assertEqual(filtered['data'], [])
+                self.save_trade('BTCUSDT', 1, '12.5000000000000001')
+                revised = pool.submit(self.statistics).result(timeout=2)
+                self.assertEqual(revised['data'][0]['quoteQty'], '12.5000000000000001')
+            finally:
+                self.release.set()
+            self.assertEqual(original.result()['data'][0]['quoteQty'], '12.50')
+
+    def test_read_only_snapshot_and_external_write_at_same_time(self):
+        stamp = self.now - 5000
+        with self.cache.trade_report(stamp, stamp) as report:
+            with self.assertRaises(sqlite3.OperationalError):
+                report.db.execute('CREATE TABLE unexpected (value)')
+            self.assertEqual(report.activity(), [('BTCUSDT', 1, stamp)])
+            writer = Cache(self.path)
+            self.addCleanup(writer.close)
+            row = trade_row({'symbol': 'BTCUSDT', 'id': 2, 'orderId': 10, 'time': stamp})
+            writer.save_history('trade', 'BTCUSDT', [row], stamp, stamp, covered=True)
+            rows, page = report.read_trade_page(stamp, stamp, None, TradeQuery.from_params({}))
+            self.assertEqual((len(rows), page['total']), (1, 1))
+        self.assertEqual(self.cache.trade_activity(stamp, stamp), [('BTCUSDT', 2, stamp)])
