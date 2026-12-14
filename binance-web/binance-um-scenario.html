@@ -212,27 +212,43 @@ summary::-webkit-details-marker { display: none; } summary::after { content: '+'
 .review-field { flex-wrap: wrap; min-width: 0; }
 .review-field select { max-width: 100%; }
 .review-field select,.review-period select { min-height: 32px; border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; background: var(--white); color: var(--ink); font: inherit; }
+.review-navigation { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.review-navigation button { min-height: 32px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--white); color: var(--ink); font-size: 12px; }
+.review-navigation button:hover:enabled { border-color: #bdc7bc; background: #edf1e9; }
+.review-navigation button:active:enabled { background: var(--forest); color: var(--white); }
+.review-navigation button:disabled { opacity: .4; cursor: default; }
+.review-navigation output { min-width: 64px; color: var(--muted); text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.review-help { margin: 6px 0 0; color: var(--muted); font-size: 12px; text-wrap: balance; }
 .review-details { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px 16px; margin: 12px 0 4px; padding: 10px 0; border-block: 1px solid var(--line); font-variant-numeric: tabular-nums; }
-.review-details div { min-width: 0; }
+.review-details div { min-width: 0; container-type: inline-size; }
 .review-details dt { color: var(--muted); font-size: 11px; }
 .review-details dd { margin: 2px 0 0; font-weight: 600; overflow-wrap: anywhere; }
-.review-chart { min-width: 0; margin-top: 8px; }
-.review-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+@container (max-width: 240px) {
+  .review-details dd { min-height: 2lh; font-size: 13px; }
+}
+.review-chart { position: relative; min-width: 0; margin-top: 8px; }
+.review-chart svg { display: block; width: 100%; height: auto; overflow: visible; user-select: none; touch-action: manipulation; }
+.review-chart svg:focus { outline: none; }
+.review-chart svg:focus-visible { outline: 2px solid var(--forest); outline-offset: 4px; border-radius: 4px; }
+.review-chart .chart-surface { cursor: crosshair; }
 .review-chart text { fill: var(--ink); pointer-events: none; font-variant-numeric: tabular-nums; }
 .review-chart .axis { fill: var(--muted); }
 .review-chart .guide { stroke: var(--line); pointer-events: none; }
-.review-chart .trade-hit:focus-visible { outline: 2px solid var(--forest); outline-offset: 2px; }
 .review-chart .position-path { fill: none; stroke: #596f62; stroke-width: 2; stroke-linejoin: round; pointer-events: none; }
-.review-chart .position-hover { pointer-events: none; }
-.review-chart .position-hover[hidden] { display: none; }
-.review-chart .position-hover line { stroke: var(--muted); stroke-dasharray: 3 4; opacity: .75; }
-.review-chart .position-hover circle { fill: var(--forest); stroke: var(--white); stroke-width: 2; }
-.review-chart .position-hover rect { fill: var(--white); stroke: var(--line); }
-.review-chart .position-hover text { fill: var(--ink); }
-.review-chart .trade-leader { stroke: var(--muted); pointer-events: none; }
+.review-chart .trade-price,.review-chart .time-tag text { fill: var(--white); font-size: 11px; font-weight: 600; }
+.review-chart .trade,.review-chart .preview-arrow { stroke: var(--paper); stroke-width: 1.5; stroke-linejoin: round; paint-order: stroke fill; pointer-events: none; }
+.review-chart .trade-labels,.review-chart .selection-layer,.review-chart .preview-layer { pointer-events: none; }
+.review-chart.is-previewing .selection-layer { opacity: .3; }
+.review-chart.is-previewing .selection-layer :is(rect,text) { display: none; }
+.review-chart .preview-ring { fill: none; stroke: var(--forest); stroke-width: 1.5; }
+.review-tooltip { position: absolute; top: 0; left: 0; z-index: 2; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--white); box-shadow: 0 3px 12px rgb(32 41 34 / .1); color: var(--ink); font-size: 12px; line-height: 1.6; font-variant-numeric: tabular-nums; pointer-events: none; }
+.review-tooltip strong,.review-tooltip span { display: block; overflow-wrap: anywhere; }
+.review-tooltip .tooltip-caption,.review-tooltip .tooltip-time { color: var(--muted); font-size: 11px; }
+.review-tooltip strong { margin-block: 2px; font-weight: 650; }
 .review-chart .selected-anchor { fill: var(--muted); pointer-events: none; }
 .review-chart .crosshair { stroke: var(--muted); stroke-dasharray: 3 4; opacity: .75; pointer-events: none; }
-.review-chart .selected-ring { fill: none; stroke: var(--ink); pointer-events: none; }
+.review-chart .selected-ring { fill: none; stroke: var(--ink); stroke-width: 2; }
+.review-chart .ring-halo { fill: none; stroke: var(--white); stroke-width: 4; }
 .review-chart .trade,.review-chart .trade-hit { cursor: pointer; }
 .review-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 16px; margin: 0 0 18px; color: var(--muted); font-size: 12px; }
 .review-legend .buy { color: var(--green); }
@@ -252,6 +268,8 @@ summary::-webkit-details-marker { display: none; } summary::after { content: '+'
 @media (max-width: 720px) {
   .records-heading { padding-top: 16px; }
   .review-details { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px 12px; }
+  .review-navigation { width: 100%; justify-content: space-between; }
+  .review-navigation button { min-height: 36px; padding-inline: 14px; }
   .scenario-add { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .scenario-add label:first-child,.scenario-add-actions { grid-column: 1 / -1; }
   .scenario-add input,.scenario-add select { font-size: 16px; }
@@ -608,6 +626,11 @@ summary::-webkit-details-marker { display: none; } summary::after { content: '+'
   <div class="records-result review-result" id="review-result" hidden>
     <div class="records-summary"><strong id="review-result-symbol"></strong><span class="records-count" id="review-count" role="status"></span></div>
     <label class="review-field" id="review-picker" hidden>查看成交<select id="review-trade"></select></label>
+    <div class="review-navigation" id="review-navigation" hidden aria-label="逐笔查看成交">
+      <button id="review-prev" type="button" aria-label="上一笔成交">← 上一笔</button>
+      <output id="review-cursor" aria-label="当前成交序号"></output>
+      <button id="review-next" type="button" aria-label="下一笔成交">下一笔 →</button>
+    </div>
   </div>
   <dl class="review-details" id="review-details" aria-live="polite" aria-atomic="true" hidden>
     <div><dt>末笔成交 · 北京时间</dt><dd><time id="review-time"></time></dd></div>
@@ -615,11 +638,13 @@ summary::-webkit-details-marker { display: none; } summary::after { content: '+'
     <div><dt>成交数量</dt><dd id="review-quantity"></dd></div>
     <div><dt title="订单首笔成交前至末笔成交后">净持仓变化</dt><dd id="review-position"></dd></div>
   </dl>
+  <p class="review-help" id="review-help" hidden>悬浮预览 · 单击选中 · ← → 切换 · Home/End 首尾 · Esc 收起</p>
   <div class="review-chart" id="review-chart" hidden></div>
   <p class="review-empty" id="review-empty" role="status">正在读取成交和持仓。</p>
   <p class="records-note" id="review-density" hidden></p>
   <div class="review-legend" id="review-legend" hidden aria-label="图例和数据范围">
     <span><span class="buy" aria-hidden="true">▲</span> 买入</span><span><span class="sell" aria-hidden="true">▼</span> 卖出</span>
+    <span>箭尖指向成交均价</span>
     <span class="review-range" id="review-range"></span>
   </div>
   <details class="history-coverage" id="review-coverage" hidden><summary></summary><div></div></details>
@@ -638,6 +663,72 @@ summary::-webkit-details-marker { display: none; } summary::after { content: '+'
   <td data-label="档位维保率"><span class="amount row-rate"></span><span class="sub row-tier"></span></td>
 </tr></template>
 <script src="risk-format.js"></script>
+<script id="review-markers">
+'use strict';
+function reviewMarkGeometry(trade, maxQuantity, timeX, priceY) {
+  const tipX = timeX(trade.timeMs), tipY = priceY(trade.price);
+  const radius = 4.5 + Math.sqrt(trade.quantity / maxQuantity) * 2.5;
+  const baseY = tipY + (trade.side === 'BUY' ? 1 : -1) * radius * 1.75;
+  return {tipX, tipY, centerY:(tipY + baseY) / 2,
+    points:[[tipX, tipY], [tipX - radius, baseY], [tipX + radius, baseY]]};
+}
+
+function layoutReviewMarks(trades, selected, timeX, priceY) {
+  const groups = [], cells = new Map();
+  let maxQuantity = 0;
+  for (const [index, trade] of trades.entries()) {
+    maxQuantity = Math.max(maxQuantity, trade.quantity);
+    const tipX = timeX(trade.timeMs), tipY = priceY(trade.price);
+    const column = Math.floor(tipX / 6), row = Math.floor(tipY / 3);
+    let group;
+    for (let offsetX = -1; offsetX <= 1; offsetX++) {
+      for (let offsetY = -1; offsetY <= 1; offsetY++) {
+        const candidate = cells.get(trade.side + ':' + (column + offsetX) + ':' + (row + offsetY));
+        if (candidate && Math.abs(tipX - candidate.tipX) <= 6 && Math.abs(tipY - candidate.tipY) <= 3 &&
+            (!group || candidate.order > group.order)) group = candidate;
+      }
+    }
+    if (group) group.indices.push(index);
+    else {
+      group = {tipX, tipY, order:groups.length, indices:[index]};
+      groups.push(group);
+      cells.set(trade.side + ':' + column + ':' + row, group);
+    }
+  }
+  const marks = [];
+  let active;
+  for (const {indices} of groups) {
+    const current = indices.indexOf(selected);
+    const index = current < 0 ? indices[0] : selected;
+    const mark = {index, next:indices[(current + 1) % indices.length], count:indices.length,
+      indices, ...reviewMarkGeometry(trades[index], maxQuantity, timeX, priceY)};
+    if (index === selected) active = mark;
+    else marks.push(mark);
+  }
+  if (active) marks.push(active);
+  return marks;
+}
+
+function afterReviewTime(rows, timeMs) {
+  let low = 0, high = rows.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (rows[middle].timeMs <= timeMs) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+function nearestReviewTrade(trades, timeMs, current) {
+  if (!trades.length) return -1;
+  const after = afterReviewTime(trades, timeMs);
+  const index = after === trades.length || after > 0 && timeMs - trades[after - 1].timeMs <= trades[after].timeMs - timeMs
+    ? after - 1 : after;
+  const stamp = trades[index].timeMs;
+  if (trades[current]?.timeMs === stamp) return current;
+  return trades[index + 1]?.timeMs === stamp ? afterReviewTime(trades, stamp) - 1 : index;
+}
+</script>
 <script>
 'use strict';
 const byId = id => document.getElementById(id);
@@ -2266,45 +2357,6 @@ function reviewAxisTicks(values, count) {
   return Array.from({length:last - first + 1}, (_, index) => (first + index) * step);
 }
 
-function layoutReviewMarks(marks, selected, top, bottom) {
-  const spacing = 20;
-  const key = (x, y) => x + ':' + y;
-  const counts = new Map();
-  const anchors = new Map();
-  for (const mark of marks) {
-    const anchor = key(Math.round(mark.x), Math.round(mark.y));
-    anchors.set(mark, anchor);
-    counts.set(anchor, (counts.get(anchor) ?? 0) + 1);
-  }
-  const cells = new Map(), placed = [];
-  const ordered = [marks[selected], ...marks.filter(mark => mark.index !== selected)].filter(Boolean);
-  for (const mark of ordered) {
-    const direction = mark.side === 'BUY' ? -1 : 1;
-    const shared = counts.get(anchors.get(mark)) > 1;
-    const offsets = shared ? [10, -10, 30, -30, 50, -50, 0] : [0, 20, -20, 40, -40, 60, -60];
-    const column = Math.floor(mark.x / spacing);
-    for (const offset of offsets) {
-      const y = Math.max(top + 9, Math.min(bottom - 9, mark.y + direction * offset));
-      const row = Math.floor(y / spacing);
-      let overlaps = false;
-      for (let dx = -1; dx <= 1; dx++) {
-        for (let dy = -1; dy <= 1; dy++) {
-          const neighbors = cells.get(key(column + dx, row + dy));
-          if (neighbors?.some(other => (mark.x - other.x) ** 2 + (y - other.displayY) ** 2 < spacing ** 2)) overlaps = true;
-        }
-      }
-      if (overlaps) continue;
-      const point = {...mark, displayY:y};
-      const cell = key(column, row);
-      if (!cells.has(cell)) cells.set(cell, []);
-      cells.get(cell).push(point);
-      placed.push(point);
-      break;
-    }
-  }
-  return placed;
-}
-
 function reviewPosition(positions, symbol) {
   return positions.reduce((total, row) => total + (row.symbol === symbol ? parseFloat(row.qty) : 0), 0);
 }
@@ -2367,15 +2419,18 @@ function buildReviewModel(data) {
       orders.set(key, order);
     }
   }
-  const trades = Array.from(orders.values(), order => ({
-    ...order, price:gatewayReview ? order.price : order.value / order.quantity,
-  }));
+  const trades = Array.from(orders.values(), order => {
+    const price = gatewayReview ? order.price : order.value / order.quantity;
+    return {...order, price, priceText:priceFormat.format(price), timeText:reviewTradeTime(order.timeMs)};
+  });
   return {trades, steps, baseline, positionAvailable, base, quote, start, end};
 }
 
-function drawReviewChart(container, model, selected, selectTrade) {
-  const width = Math.floor(container.getBoundingClientRect().width);
-  if (width < 190) return 0;
+function reviewPositionText(value) {
+  return recordAmount.format(Number(value.toFixed(8)) || 0);
+}
+
+function drawReviewChart(container, model, selected, selectTrade, width) {
   const {trades, steps, base, quote, positionAvailable, baseline, start, end} = model;
   const add = (parent, tag, attributes, value) => {
     const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -2384,7 +2439,9 @@ function drawReviewChart(container, model, selected, selectTrade) {
     parent.append(node);
     return node;
   };
-  const left = 66, right = width - 17, priceTop = 35, priceBottom = 242;
+  const priceChars = trades.reduce((longest, row) => Math.max(longest, row.priceText.length), 0);
+  const left = Math.max(66, Math.min(Math.floor(width / 3), priceChars * 7 + 17));
+  const right = width - 17, priceTop = 35, priceBottom = 242;
   const positionTop = 302, positionBottom = 385, height = 422;
   const x = stamp => left + (stamp - start) / (end - start || 1) * (right - left);
   const priceTicks = reviewAxisTicks(trades.map(trade => trade.price), width < 420 ? 4 : 5);
@@ -2399,18 +2456,23 @@ function drawReviewChart(container, model, selected, selectTrade) {
   svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
   svg.setAttribute('role', 'group');
   svg.setAttribute('aria-label', '成交价格和净持仓，共用北京时间轴');
+  svg.setAttribute('tabindex', '0');
+  svg.setAttribute('aria-describedby', 'review-help');
+  svg.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight Home End Escape');
   const focused = container.contains(document.activeElement);
   container.replaceChildren(svg);
   add(svg, 'text', {x:left, y:18}, quote ? '成交价（' + quote + '）' : '成交价');
   add(svg, 'text', {x:left, y:282}, '净持仓（' + base + '）');
   const axis = {class:'axis', 'font-size':11};
+  const priceAxisLabels = [], timeAxisLabels = [];
   for (const [ticks, scaleY, formatter] of [[trades.length ? priceTicks : [], priceY, priceFormat],
                                          [positionAvailable ? positionTicks : [], positionY, recordAmount]]) {
     for (const value of ticks) {
       const point = scaleY(value);
       add(svg, 'line', {class:'guide', x1:left, x2:right, y1:point, y2:point});
       const label = formatter.format(value);
-      add(svg, 'text', {...axis, x:left - 8, y:point + 4, 'text-anchor':'end'}, label.length > 10 ? value.toPrecision(4) : label);
+      const node = add(svg, 'text', {...axis, x:left - 8, y:point + 4, 'text-anchor':'end'}, label.length > 10 ? value.toPrecision(4) : label);
+      if (scaleY === priceY) priceAxisLabels.push({node, point});
     }
   }
   if (!trades.length) add(svg, 'text', {...axis, x:left, y:priceTop + 25}, '所选范围内暂无成交');
@@ -2423,106 +2485,314 @@ function drawReviewChart(container, model, selected, selectTrade) {
     const point = x(stamp);
     if (trades.length) add(svg, 'line', {class:'guide', x1:point, x2:point, y1:priceTop, y2:priceBottom});
     if (positionAvailable) add(svg, 'line', {class:'guide', x1:point, x2:point, y1:positionTop, y2:positionBottom});
-    const dateLabel = beijing.format(stamp);
-    add(svg, 'text', {...axis, x:point, y:406, 'text-anchor':point > right - 24 ? 'end' : 'middle'}, width < 550 ? dateLabel.slice(5, 10) : dateLabel.slice(0, 10));
+    const dateLabel = beijing.format(stamp).slice(width < 550 ? 5 : 0, 10);
+    const alignEnd = point > right - 24;
+    const node = add(svg, 'text', {...axis, x:point, y:406, 'text-anchor':alignEnd ? 'end' : 'middle'}, dateLabel);
+    const length = dateLabel.length * 7;
+    const startX = point - (alignEnd ? length : length / 2);
+    timeAxisLabels.push({node, startX, endX:startX + length});
   }
-  let positionHover;
   if (positionAvailable) {
     const segments = steps.map(row => ' H ' + x(row.timeMs) + ' V ' + positionY(row.quantity)).join('');
     add(svg, 'path', {class:'position-path', d:'M ' + left + ' ' + positionY(baseline) + segments + ' H ' + right});
-    const hitArea = add(svg, 'rect', {x:left, y:positionTop, width:right - left, height:positionBottom - positionTop,
-      fill:'transparent', 'pointer-events':'all'});
-    const hover = positionHover = add(svg, 'g', {class:'position-hover', hidden:''});
-    const guide = add(hover, 'line', {x1:left, x2:left, y1:positionTop, y2:positionBottom});
-    const marker = add(hover, 'circle', {cx:left, cy:positionY(baseline), r:5});
-    const tooltipWidth = Math.min(230, width - 16);
-    const tooltip = add(hover, 'rect', {x:8, y:positionTop + 5, width:tooltipWidth, height:38, rx:4});
-    const timeLabel = add(hover, 'text', {x:15, y:positionTop + 19, 'font-size':10});
-    const positionLabel = add(hover, 'text', {x:15, y:positionTop + 34, 'font-size':11, 'font-weight':650});
-    hitArea.addEventListener('pointermove', event => {
-      const bounds = svg.getBoundingClientRect();
-      const point = (event.clientX - bounds.left) * width / bounds.width;
-      const fraction = Math.max(0, Math.min(1, (point - left) / (right - left)));
-      const timeMs = Math.round(start + fraction * (end - start));
-      let low = 0, high = steps.length;
-      while (low < high) {
-        const middle = (low + high) >>> 1;
-        if (steps[middle].timeMs <= timeMs) low = middle + 1;
-        else high = middle;
-      }
-      const quantity = low ? steps[low - 1].quantity : baseline;
-      const pointX = x(timeMs), pointY = positionY(quantity);
-      guide.setAttribute('x1', String(pointX));
-      guide.setAttribute('x2', String(pointX));
-      marker.setAttribute('cx', String(pointX));
-      marker.setAttribute('cy', String(pointY));
-      const labelX = Math.max(8, Math.min(width - tooltipWidth - 8, pointX - tooltipWidth / 2));
-      tooltip.setAttribute('x', String(labelX));
-      timeLabel.setAttribute('x', String(labelX + 7));
-      positionLabel.setAttribute('x', String(labelX + 7));
-      timeLabel.textContent = displayTime(timeMs) + ' 北京时间';
-      positionLabel.textContent = '净持仓 ' + recordAmount.format(Number(quantity.toFixed(8)) || 0) + ' ' + base;
-      hover.removeAttribute('hidden');
-    });
-    hitArea.addEventListener('pointerleave', () => hover.setAttribute('hidden', ''));
   }
-  const trade = trades[selected];
-  if (trade) {
-    const anchorX = x(trade.timeMs), anchorY = priceY(trade.price);
-    add(svg, 'line', {class:'crosshair', x1:anchorX, x2:anchorX, y1:priceTop, y2:positionAvailable ? positionBottom : priceBottom});
-    add(svg, 'line', {class:'crosshair', x1:left, x2:right, y1:anchorY, y2:anchorY});
-    if (positionAvailable) add(svg, 'circle', {class:'selected-anchor', cx:anchorX, cy:positionY(trade.after), r:4});
+  const surface = {class:'chart-surface', x:left, width:right - left, fill:'transparent', 'pointer-events':'all'};
+  if (trades.length) add(svg, 'rect', {...surface, y:priceTop, height:priceBottom - priceTop});
+  if (positionAvailable) add(svg, 'rect', {...surface, y:positionTop, height:positionBottom - positionTop});
+  const visible = layoutReviewMarks(trades, selected, x, priceY);
+  const markers = add(svg, 'g', {class:'trade-markers'});
+  const maxQuantity = trades.reduce((largest, row) => Math.max(largest, row.quantity), 0);
+  const geometry = trades.map(row => reviewMarkGeometry(row, maxQuantity, x, priceY));
+  const tradeGroups = [], nextIndices = [], hitColumns = new Map();
+  const description = index => {
+    const row = trades[index], count = tradeGroups[index].count;
+    return row.timeText + ' · ' + sideLabel(row.side) + ' ' + recordAmount.format(row.quantity) + ' ' + base +
+      ' · ' + row.priceText + (quote ? ' ' + quote : '') + (count > 1 ? ' · 附近 ' + count + ' 笔，点击切换' : '');
+  };
+  function updateGroup(group, index) {
+    group.index = index;
+    group.geometry = geometry[index];
+    group.arrow.setAttribute('points', group.geometry.points.join(' '));
+    group.arrow.setAttribute('data-trade-index', index);
+    group.hit.setAttribute('cx', group.geometry.tipX);
+    group.hit.setAttribute('cy', group.geometry.centerY);
+    group.hit.setAttribute('data-trade-index', index);
+    group.hit.setAttribute('aria-label', description(index));
   }
-  if (positionHover) svg.append(positionHover);
-  const marks = trades.map((row, index) => ({...row, index, x:x(row.timeMs), y:priceY(row.price)}));
-  let visible = layoutReviewMarks(marks, -1, priceTop, priceBottom);
-  if (trade && !visible.some(mark => mark.index === selected)) {
-    visible = layoutReviewMarks(marks, selected, priceTop, priceBottom);
-  }
-  const maxQuantity = trades.reduce((largest, trade) => Math.max(largest, trade.quantity), 0);
   for (const mark of visible) {
-    if (Math.abs(mark.displayY - mark.y) > 0.5) {
-      add(svg, 'line', {class:'trade-leader', x1:mark.x, x2:mark.x, y1:mark.y, y2:mark.displayY});
-    }
-  }
-  const occupied = visible.map(mark => ({left:mark.x - 9, right:mark.x + 9, top:mark.displayY - 9, bottom:mark.displayY + 9}));
-  for (const mark of visible) {
-    const buy = mark.side === 'BUY', y = mark.displayY;
-    const radius = 4.5 + Math.sqrt(mark.quantity / maxQuantity) * 2.5;
-    const cap = y + (buy ? 1 : -1) * radius * .75;
-    const points = [[mark.x, y + (buy ? -radius : radius)], [mark.x - radius, cap], [mark.x + radius, cap]];
-    const active = mark.index === selected;
-    if (active) {
-      add(svg, 'circle', {class:'selected-anchor', cx:mark.x, cy:mark.y, r:2.5});
-      add(svg, 'circle', {class:'selected-ring', cx:mark.x, cy:y, r:10});
-    }
-    add(svg, 'polygon', {class:'trade ' + sideClass(mark.side), fill:buy ? 'var(--green)' : 'var(--red)', points:points.join(' ')});
-    const detail = displayTime(mark.timeMs) + ' · ' + sideLabel(mark.side) + ' ' + recordAmount.format(mark.quantity) + ' ' + base + ' · ' + priceFormat.format(mark.price) + (quote ? ' ' + quote : '');
-    const hit = add(svg, 'circle', {class:'trade-hit', cx:mark.x, cy:y, r:9, fill:'transparent', role:'button',
-      tabindex:active ? '0' : '-1', 'aria-label':detail, 'data-trade-index':mark.index});
-    add(hit, 'title', {}, detail);
-    hit.addEventListener('click', () => selectTrade(mark.index));
-    hit.addEventListener('keydown', event => {
-      const direction = {ArrowLeft:-1, ArrowUp:-1, ArrowRight:1, ArrowDown:1}[event.key];
-      if (direction || event.key === 'Enter' || event.key === ' ') {
-        event.preventDefault();
-        selectTrade((mark.index + (direction ?? 0) + trades.length) % trades.length, true);
-      }
+    const row = trades[mark.index];
+    const node = add(markers, 'g', {});
+    const arrow = add(node, 'polygon', {class:'trade ' + sideClass(row.side),
+      fill:row.side === 'BUY' ? 'var(--green)' : 'var(--red)'});
+    const hit = add(node, 'circle', {class:'trade-hit', r:14, fill:'transparent', role:'button',
+      tabindex:'-1', 'aria-pressed':'false'});
+    const group = {indices:mark.indices, count:mark.count, node, arrow, hit};
+    mark.indices.forEach((index, offset) => {
+      tradeGroups[index] = group;
+      nextIndices[index] = mark.indices[(offset + 1) % mark.count];
     });
-    if (active || visible.length <= Math.floor(width / 29)) {
-      const label = add(svg, 'text', {'font-size':11, y:y + 4}, (buy ? '买 ' : '卖 ') + recordAmount.format(mark.quantity));
-      const length = label.getComputedTextLength();
-      const labelX = [mark.x + 12, mark.x - length - 12].find(x => x >= left && x + length <= right &&
-        !occupied.some(box => x < box.right + 2 && x + length > box.left - 2 && y - 6 < box.bottom && y + 6 > box.top));
-      if (labelX === undefined) label.remove();
-      else {
-        label.setAttribute('x', labelX);
-        occupied.push({left:labelX, right:labelX + length, top:y - 6, bottom:y + 6});
-      }
+    const column = Math.floor(geometry[mark.indices[0]].tipX / 32);
+    if (!hitColumns.has(column)) hitColumns.set(column, []);
+    hitColumns.get(column).push(group);
+    updateGroup(group, mark.index);
+  }
+  const occupied = visible.map(mark => ({left:mark.tipX - 9, right:mark.tipX + 9, top:mark.centerY - 9, bottom:mark.centerY + 9}));
+  const maxLabels = Math.floor(width / 29);
+  const labels = visible.filter(mark => visible.length <= maxLabels || mark.count > 1);
+  const labelLayer = add(svg, 'g', {class:'trade-labels'});
+  for (const mark of labels.slice(-maxLabels).reverse()) {
+    const row = trades[mark.index];
+    const caption = mark.count > 1 ? mark.count + ' 笔' : (row.side === 'BUY' ? '买 ' : '卖 ') + recordAmount.format(row.quantity);
+    const label = add(labelLayer, 'text', {'font-size':11, y:mark.centerY + 4}, caption);
+    const length = label.getComputedTextLength();
+    const labelX = [mark.tipX + 12, mark.tipX - length - 12].find(startX => startX >= left && startX + length <= right &&
+      !occupied.some(box => startX < box.right + 2 && startX + length > box.left - 2 && mark.centerY - 6 < box.bottom && mark.centerY + 6 > box.top));
+    if (labelX === undefined) label.remove();
+    else {
+      label.setAttribute('x', labelX);
+      occupied.push({left:labelX, right:labelX + length, top:mark.centerY - 6, bottom:mark.centerY + 6});
     }
   }
-  if (focused) svg.querySelector('.trade-hit[tabindex="0"]')?.focus({preventScroll:true});
-  return trades.length - visible.length;
+  const selection = add(svg, 'g', {class:'selection-layer', hidden:''});
+  const selectionVertical = add(selection, 'line', {class:'crosshair', y1:priceTop, y2:positionAvailable ? positionBottom : priceBottom});
+  const selectionHorizontal = add(selection, 'line', {class:'crosshair', x1:left, x2:right});
+  const selectionRing = add(selection, 'g', {});
+  add(selectionRing, 'circle', {class:'ring-halo', r:11});
+  add(selectionRing, 'circle', {class:'selected-ring', r:11});
+  const selectionPosition = add(selection, 'circle', {class:'selected-anchor', r:4});
+  selectionPosition.toggleAttribute('hidden', !positionAvailable);
+  const tagWidth = left - 11;
+  const selectionTag = add(selection, 'rect', {x:0, width:tagWidth, height:18, rx:3});
+  const selectionPrice = add(selection, 'text', {class:'trade-price', x:tagWidth / 2, 'text-anchor':'middle'});
+  const preview = add(svg, 'g', {class:'preview-layer', hidden:''});
+  const previewVertical = add(preview, 'line', {class:'crosshair', y1:priceTop, y2:positionAvailable ? positionBottom : priceBottom});
+  const previewHorizontal = add(preview, 'line', {class:'crosshair', x1:left, x2:right});
+  const previewArrow = add(preview, 'polygon', {class:'preview-arrow'});
+  const previewRing = add(preview, 'circle', {class:'preview-ring', r:11});
+  const previewPosition = add(preview, 'circle', {class:'selected-anchor', r:4});
+  const previewTag = add(preview, 'rect', {x:0, width:tagWidth, height:18, rx:3});
+  const previewPrice = add(preview, 'text', {class:'trade-price', x:tagWidth / 2, 'text-anchor':'middle'});
+  const timeWidth = width < 550 ? 122 : 154;
+  const timeTag = add(svg, 'g', {class:'time-tag', 'pointer-events':'none', hidden:''});
+  add(timeTag, 'rect', {width:timeWidth, height:20, rx:3, fill:'var(--forest)'});
+  const timeLabel = add(timeTag, 'text', {x:timeWidth / 2, y:14, 'text-anchor':'middle'});
+  const tooltip = document.createElement('div');
+  tooltip.className = 'review-tooltip';
+  tooltip.setAttribute('role', 'tooltip');
+  tooltip.hidden = true;
+  const tooltipWidth = Math.min(276, width - 16);
+  tooltip.style.width = tooltipWidth + 'px';
+  const tooltipFields = ['tooltip-caption', 'tooltip-time', '', '', 'tooltip-caption'].map((className, index) => {
+    const node = document.createElement(index === 2 ? 'strong' : 'span');
+    node.className = className;
+    tooltip.append(node);
+    return node;
+  });
+  container.append(tooltip);
+  let current = -1, hovered = -1, previewKey = '', pointerFrame = 0, pendingPointer, pressed;
+  function priceTag(rect, label, index) {
+    const trade = trades[index], pointY = geometry[index].tipY;
+    rect.setAttribute('y', pointY - 9);
+    rect.setAttribute('fill', trade.side === 'BUY' ? 'var(--green)' : 'var(--red)');
+    label.setAttribute('y', pointY + 4);
+    label.textContent = trade.priceText;
+    if (trade.priceText.length * 6.6 > tagWidth - 6) {
+      label.setAttribute('textLength', tagWidth - 6);
+      label.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+    } else {
+      label.removeAttribute('textLength');
+      label.removeAttribute('lengthAdjust');
+    }
+  }
+  function updateAxisLabels(index, anchorX = geometry[index]?.tipX, time = trades[index]?.timeText) {
+    const pricePoint = geometry[index]?.tipY;
+    for (const {node, point} of priceAxisLabels) {
+      node.toggleAttribute('hidden', Math.abs(point - pricePoint) < 16);
+    }
+    timeTag.toggleAttribute('hidden', !time);
+    const startX = Math.max(0, Math.min(width - timeWidth, anchorX - timeWidth / 2));
+    if (time) {
+      timeTag.setAttribute('transform', 'translate(' + startX + ' 392)');
+      timeLabel.textContent = width < 550 ? time.slice(5) : time;
+    }
+    for (const label of timeAxisLabels) {
+      label.node.toggleAttribute('hidden', label.endX > startX - 5 && label.startX < startX + timeWidth + 5);
+    }
+  }
+  function clearPreview() {
+    if (pointerFrame) cancelAnimationFrame(pointerFrame);
+    pointerFrame = 0;
+    pendingPointer = undefined;
+    if (!previewKey) return;
+    hovered = -1;
+    previewKey = '';
+    preview.setAttribute('hidden', '');
+    tooltip.hidden = true;
+    container.classList.remove('is-previewing');
+    updateAxisLabels(current);
+  }
+  function select(index) {
+    clearPreview();
+    if (current === index) return;
+    const previous = tradeGroups[current], group = tradeGroups[index];
+    if (previous) {
+      previous.hit.setAttribute('aria-pressed', 'false');
+      if (previous !== group && previous.index !== previous.indices[0]) updateGroup(previous, previous.indices[0]);
+    }
+    current = index;
+    svg.setAttribute('data-selected-index', index);
+    selection.toggleAttribute('hidden', !group);
+    if (!group) return;
+    if (group.index !== index) updateGroup(group, index);
+    group.hit.setAttribute('aria-pressed', 'true');
+    if (markers.lastElementChild !== group.node) markers.append(group.node);
+    const point = geometry[index];
+    selectionVertical.setAttribute('x1', point.tipX);
+    selectionVertical.setAttribute('x2', point.tipX);
+    selectionHorizontal.setAttribute('y1', point.tipY);
+    selectionHorizontal.setAttribute('y2', point.tipY);
+    selectionRing.setAttribute('transform', 'translate(' + point.tipX + ' ' + point.centerY + ')');
+    if (positionAvailable) {
+      selectionPosition.setAttribute('cx', point.tipX);
+      selectionPosition.setAttribute('cy', positionY(trades[index].after));
+    }
+    priceTag(selectionTag, selectionPrice, index);
+    updateAxisLabels(current);
+  }
+  function nearGroup(pointX, pointY) {
+    const column = Math.floor(pointX / 32);
+    let closest, distance = 18 ** 2;
+    for (let offset = -1; offset <= 1; offset++) {
+      for (const group of hitColumns.get(column + offset) ?? []) {
+        const candidate = (pointX - group.geometry.tipX) ** 2 + (pointY - group.geometry.centerY) ** 2;
+        if (candidate < distance || candidate === distance && group === tradeGroups[current]) {
+          closest = group;
+          distance = candidate;
+        }
+      }
+    }
+    return closest;
+  }
+  function targetAt(event) {
+    const bounds = svg.getBoundingClientRect();
+    const pointX = (event.clientX - bounds.left) * width / bounds.width;
+    const pointY = (event.clientY - bounds.top) * height / bounds.height;
+    const positionOnly = positionAvailable && pointY >= positionTop && pointY <= positionBottom;
+    const group = positionOnly ? undefined : nearGroup(pointX, pointY);
+    if (!group && (pointX < left || pointX > right || !positionOnly &&
+        (!trades.length || pointY < priceTop || pointY > priceBottom))) return;
+    const timeMs = Math.round(start + (pointX - left) / (right - left) * (end - start));
+    const index = group?.index ?? nearestReviewTrade(trades, timeMs, current);
+    return {index, onMarker:Boolean(group), timeMs, positionOnly, scale:bounds.width / width};
+  }
+  function placeTooltip(anchorX, anchorY, scale, positionOnly) {
+    const gap = 22;
+    const fitsRight = anchorX + gap + tooltipWidth <= width - 8;
+    const fitsLeft = anchorX - gap - tooltipWidth >= 8;
+    const beside = !positionOnly && (fitsRight || fitsLeft);
+    const above = !beside && anchorY > height / 2;
+    const startX = beside ? (fitsRight ? anchorX + gap : anchorX - gap - tooltipWidth) : anchorX - tooltipWidth / 2;
+    const startY = beside ? (visible.length > maxLabels ? priceTop : Math.max(8, anchorY - 20)) : anchorY + (above ? -gap : gap);
+    const boundedX = Math.max(8, Math.min(width - tooltipWidth - 8, startX));
+    tooltip.style.transform = 'translate3d(' + boundedX * scale + 'px,' + startY * scale + 'px,0)' + (above ? ' translateY(-100%)' : '');
+  }
+  function showPreview(event) {
+    const target = targetAt(event);
+    if (!target) { clearPreview(); return; }
+    const {index, timeMs, positionOnly, scale} = target;
+    const key = positionOnly ? 'position:' + timeMs : 'trade:' + index;
+    if (previewKey === key) return;
+    previewKey = key;
+    hovered = positionOnly ? -1 : index;
+    const time = positionOnly ? displayTime(timeMs) : trades[index].timeText;
+    tooltipFields[1].textContent = time + ' 北京时间';
+    let anchorX, anchorY;
+    if (positionOnly) {
+      const after = afterReviewTime(steps, timeMs);
+      const quantity = after ? steps[after - 1].quantity : baseline;
+      anchorX = x(timeMs);
+      anchorY = positionY(quantity);
+      tooltipFields[0].textContent = '净持仓 · 悬浮预览';
+      tooltipFields[2].textContent = reviewPositionText(quantity) + ' ' + base;
+      tooltipFields[3].textContent = trades.length ? '单击定位最近成交 · ← → 逐笔切换' : '';
+      tooltipFields[4].textContent = '';
+    } else {
+      const trade = trades[index], group = tradeGroups[index];
+      anchorX = geometry[index].tipX;
+      anchorY = geometry[index].centerY;
+      tooltipFields[0].textContent = '第 ' + (index + 1) + ' / ' + trades.length + ' 笔 · ' + (index === current ? '已选中' : '单击选中');
+      tooltipFields[2].textContent = sideLabel(trade.side) + ' ' + recordAmount.format(trade.quantity) + ' ' + base + ' · ' + trade.priceText + (quote ? ' ' + quote : '');
+      tooltipFields[3].textContent = positionAvailable ? '净持仓 ' + reviewPositionText(trade.before) + ' → ' + reviewPositionText(trade.after) + ' ' + base : '净持仓待核对';
+      tooltipFields[4].textContent = group.count > 1 ? '同向重叠 ' + group.count + ' 笔 · 重复点击切换' : trades.length > 1 ? '← → 逐笔切换' : '';
+      previewArrow.setAttribute('points', geometry[index].points.join(' '));
+      previewArrow.setAttribute('fill', trade.side === 'BUY' ? 'var(--green)' : 'var(--red)');
+      previewHorizontal.setAttribute('y1', geometry[index].tipY);
+      previewHorizontal.setAttribute('y2', geometry[index].tipY);
+      if (positionAvailable) {
+        previewPosition.setAttribute('cx', anchorX);
+        previewPosition.setAttribute('cy', positionY(trade.after));
+      }
+      priceTag(previewTag, previewPrice, index);
+    }
+    previewVertical.setAttribute('x1', anchorX);
+    previewVertical.setAttribute('x2', anchorX);
+    previewRing.setAttribute('cx', anchorX);
+    previewRing.setAttribute('cy', anchorY);
+    previewRing.setAttribute('r', positionOnly ? 5 : 11);
+    previewArrow.toggleAttribute('hidden', positionOnly);
+    previewHorizontal.toggleAttribute('hidden', positionOnly);
+    previewTag.toggleAttribute('hidden', positionOnly);
+    previewPrice.toggleAttribute('hidden', positionOnly);
+    previewPosition.toggleAttribute('hidden', positionOnly || !positionAvailable);
+    updateAxisLabels(positionOnly ? current : hovered, anchorX, time);
+    placeTooltip(anchorX, positionOnly ? positionTop : anchorY, scale, positionOnly);
+    tooltip.hidden = false;
+    preview.toggleAttribute('hidden', !positionOnly && hovered === current);
+    container.classList.toggle('is-previewing', !positionOnly && hovered !== current);
+  }
+  svg.addEventListener('pointermove', event => {
+    if (event.pointerType === 'touch') return;
+    pendingPointer = {clientX:event.clientX, clientY:event.clientY};
+    if (!pointerFrame) pointerFrame = requestAnimationFrame(() => {
+      pointerFrame = 0;
+      const pointer = pendingPointer;
+      pendingPointer = undefined;
+      if (pointer) showPreview(pointer);
+    });
+  }, {passive:true});
+  svg.addEventListener('pointerdown', event => {
+    if (event.isPrimary && event.button === 0) pressed = {clientX:event.clientX, clientY:event.clientY};
+  });
+  function cancelPointer() {
+    pressed = undefined;
+    clearPreview();
+  }
+  svg.addEventListener('pointerleave', cancelPointer);
+  svg.addEventListener('pointercancel', cancelPointer);
+  svg.addEventListener('blur', clearPreview, true);
+  function focus() {
+    if (document.activeElement !== svg) svg.focus({preventScroll:true});
+  }
+  svg.addEventListener('click', event => {
+    if (event.button !== 0) return;
+    const origin = pressed;
+    pressed = undefined;
+    if (event.detail && origin && Math.hypot(event.clientX - origin.clientX, event.clientY - origin.clientY) > 6) return;
+    const target = event.detail === 0 && event.target.matches('.trade-hit')
+      ? {index:Number(event.target.dataset.tradeIndex), onMarker:true} : targetAt(origin ?? event);
+    if (!target || target.index < 0) return;
+    focus();
+    selectTrade(target.onMarker && target.index === current ? nextIndices[current] : target.index);
+  });
+  select(selected);
+  if (focused) focus();
+  return {model, width, hidden:trades.length - visible.length, select, clearPreview, focus,
+    activationIndex:() => hovered >= 0 && hovered !== current ? hovered : nextIndices[current]};
+}
+
+function reviewTradeTime(stamp) {
+  const milliseconds = stamp % 1000;
+  return displayTime(stamp) + (milliseconds ? '.' + String(milliseconds).padStart(3, '0') : '');
 }
 
 function startTradeReview() {
@@ -2532,39 +2802,48 @@ function startTradeReview() {
   const pills = bindSymbolPills(byId('review-symbol-pills'), '所选范围内的逐笔成交数', selectSymbol);
   bindHistorySearch('review', selectSymbol);
   let selectedSymbol = '', selected = -1, active = false;
-  let data, model;
-
-  function tradeTime(stamp) {
-    const milliseconds = stamp % 1000;
-    return displayTime(stamp) + (milliseconds ? '.' + String(milliseconds).padStart(3, '0') : '');
-  }
+  let data, model, chartView, resizeFrame = 0;
+  const details = ['review-time', 'review-price', 'review-quantity', 'review-position'].map(byId);
+  const cursor = byId('review-cursor');
+  const previous = byId('review-prev'), next = byId('review-next');
 
   function renderSelection() {
     const trade = model?.trades[selected];
     if (!trade) return;
     picker.value = String(selected);
-    byId('review-time').dateTime = new Date(trade.timeMs).toISOString();
-    byId('review-time').textContent = tradeTime(trade.timeMs);
-    byId('review-price').textContent = priceFormat.format(trade.price) + (model.quote ? ' ' + model.quote : '');
-    byId('review-quantity').textContent = sideLabel(trade.side) + ' ' + recordAmount.format(trade.quantity) + ' ' + model.base;
-    const positionText = value => recordAmount.format(Number(value.toFixed(8)) || 0);
-    byId('review-position').textContent = model.positionAvailable
-      ? positionText(trade.before) + ' → ' + positionText(trade.after) + ' ' + model.base : '待核对';
+    details[0].dateTime = new Date(trade.timeMs).toISOString();
+    details[0].textContent = trade.timeText;
+    details[1].textContent = trade.priceText + (model.quote ? ' ' + model.quote : '');
+    details[2].textContent = sideLabel(trade.side) + ' ' + recordAmount.format(trade.quantity) + ' ' + model.base;
+    details[3].textContent = model.positionAvailable
+      ? reviewPositionText(trade.before) + ' → ' + reviewPositionText(trade.after) + ' ' + model.base : '待核对';
+    cursor.textContent = (selected + 1) + ' / ' + model.trades.length;
+    previous.disabled = next.disabled = model.trades.length < 2;
   }
 
   function draw() {
-    if (!model || chart.hidden) return;
-    const hidden = drawReviewChart(chart, model, selected, selectTrade);
+    if (!active || !model || chart.hidden) return;
+    const width = Math.floor(chart.getBoundingClientRect().width);
+    if (width < 190 || chartView?.model === model && chartView.width === width) return;
+    chartView?.clearPreview();
+    chartView = drawReviewChart(chart, model, selected, selectTrade, width);
     const note = byId('review-density');
-    note.hidden = !hidden;
-    note.textContent = hidden ? '成交点较密，可用「查看成交」逐笔定位。' : '';
+    note.hidden = !chartView.hidden;
+    note.textContent = chartView.hidden ? '相邻的同向订单共用箭头，点击箭头可依次切换，也可用「查看成交」逐笔定位。' : '';
   }
 
-  function selectTrade(index, moveFocus = false) {
-    selected = index;
-    renderSelection();
-    draw();
-    if (moveFocus) chart.querySelector('[data-trade-index="' + index + '"]')?.focus({preventScroll:true});
+  function selectTrade(index) {
+    if (!Number.isInteger(index) || !model?.trades[index]) return;
+    if (selected !== index) {
+      selected = index;
+      renderSelection();
+    }
+    chartView?.select(index);
+  }
+
+  function step(direction) {
+    const count = model?.trades.length;
+    if (count) selectTrade((selected + direction + count) % count);
   }
 
   function updateModel(incoming) {
@@ -2577,8 +2856,8 @@ function startTradeReview() {
     const options = document.createDocumentFragment();
     for (let index = trades.length - 1; index >= 0; index--) {
       const trade = trades[index];
-      options.append(new Option(tradeTime(trade.timeMs).slice(5) + ' · ' + sideLabel(trade.side) + ' ' +
-        recordAmount.format(trade.quantity) + ' @ ' + priceFormat.format(trade.price), index));
+      options.append(new Option(trade.timeText.slice(5) + ' · ' + sideLabel(trade.side) + ' ' +
+        recordAmount.format(trade.quantity) + ' @ ' + trade.priceText, index));
     }
     picker.replaceChildren(options);
     renderSelection();
@@ -2604,9 +2883,15 @@ function startTradeReview() {
     byId('review-result-symbol').textContent = selectedSymbol;
     byId('review-count').textContent = model ? model.trades.length + ' 笔订单 · ' + data.count + ' 笔成交' : '';
     byId('review-picker').hidden = byId('review-details').hidden = !hasTrades;
+    byId('review-navigation').hidden = byId('review-help').hidden = !hasTrades;
     chart.hidden = byId('review-legend').hidden = !showChart;
     if (changed && showChart) draw();
-    if (!showChart) byId('review-density').hidden = true;
+    if (!showChart) {
+      byId('review-density').hidden = true;
+      chartView?.clearPreview();
+      chartView = undefined;
+      chart.replaceChildren();
+    }
     byId('review-range').textContent = (data?.from && data?.to) ?
       displayTime(data.from).slice(0, 10) + ' 至 ' + displayTime(data.to).slice(0, 10) + ' · 北京时间' : '';
     let message = '';
@@ -2634,12 +2919,43 @@ function startTradeReview() {
   }
 
   picker.addEventListener('change', () => selectTrade(Number(picker.value)));
+  previous.addEventListener('click', () => step(-1));
+  next.addEventListener('click', () => step(1));
+  document.addEventListener('keydown', event => {
+    if (!active || !chartView || event.defaultPrevented || event.isComposing ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const inChart = chart.contains(event.target);
+    const onNavigation = event.target === previous || event.target === next;
+    const canUseHover = event.target === document.body || byId('review-symbol-pills').contains(event.target);
+    if (!inChart && !onNavigation && !(canUseHover && chart.matches(':hover'))) return;
+    if (event.key === 'Escape') {
+      chartView.clearPreview();
+      return;
+    }
+    if (!model.trades.length) return;
+    const direction = {ArrowLeft:-1, ArrowRight:1}[event.key] || (inChart && {ArrowUp:-1, ArrowDown:1}[event.key]);
+    const activate = inChart && (event.key === 'Enter' || event.key === ' ');
+    if (!direction && !activate && event.key !== 'Home' && event.key !== 'End') return;
+    event.preventDefault();
+    if (!onNavigation) chartView.focus();
+    if (direction) step(direction);
+    else if (activate) selectTrade(chartView.activationIndex());
+    else selectTrade(event.key === 'Home' ? 0 : model.trades.length - 1);
+  });
   period.addEventListener('change', () => read());
   setSource('review', {refresh:() => read({force:true})});
-  new ResizeObserver(draw).observe(chart);
+  new ResizeObserver(() => {
+    if (!resizeFrame) resizeFrame = requestAnimationFrame(() => { resizeFrame = 0; draw(); });
+  }).observe(chart);
   return {
     activate() { active = true; loader.resume(); read(); },
-    deactivate() { active = false; loader.pause(); },
+    deactivate() {
+      active = false;
+      loader.pause();
+      if (resizeFrame) cancelAnimationFrame(resizeFrame);
+      resizeFrame = 0;
+      chartView?.clearPreview();
+    },
     revalidate(tradesChanged, live) {
       if (!active) return;
       const account = live?.data;
