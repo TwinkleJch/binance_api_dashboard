@@ -637,6 +637,7 @@ summary::-webkit-details-marker { display: none; } summary::after { content: '+'
   <td data-label="维持保证金"><span class="amount row-mm"></span><span class="sub currency"></span></td>
   <td data-label="档位维保率"><span class="amount row-rate"></span><span class="sub row-tier"></span></td>
 </tr></template>
+<script src="risk-format.js"></script>
 <script>
 'use strict';
 const byId = id => document.getElementById(id);
@@ -1221,8 +1222,8 @@ function update() {
     byId(key + '-delta').textContent = v === null ? '等待有效价格' : '较快照 ' + signed(v - snapshot.account[key]);
   }
   colorAmount(byId('pnl'), totals.pnl);
-  byId('ratio').textContent = totals.ratio === null ? '—' : ratioFormat.format(totals.ratio);
-  byId('compact-ratio').textContent = totals.ratio !== null ? ratioFormat.format(totals.ratio) + '%' : (totals.breach ? '已触线' : '—');
+  byId('ratio').textContent = totals.ratio === null ? '—' : formatMarginRatio(totals.ratio, totals.buffer);
+  byId('compact-ratio').textContent = totals.ratio !== null ? formatMarginRatio(totals.ratio, totals.buffer) + '%' : (totals.breach ? '已触线' : '—');
   byId('compact-risk').classList.toggle('breach', totals.breach);
   byId('percent').hidden = totals.ratio === null;
   byId('risk').classList.toggle('breach', totals.breach);
@@ -1431,7 +1432,7 @@ function renderLive(data, serverRisk = null) {
   const hit = serverRisk ? Boolean(serverRisk.atFundingLine) : rows.length > 0 && gap !== null && gap <= 0;
   byId('live-equity').textContent = money.format(equity);
   byId('live-mm').textContent = money.format(mm);
-  byId('live-ratio').textContent = ratio === null ? (breach ? '已触线' : '—') : ratioFormat.format(ratio) + '%';
+  byId('live-ratio').textContent = ratio === null ? (breach ? '已触线' : '—') : formatMarginRatio(ratio, buffer) + '%';
   byId('live-pnl').textContent = signed(pnl); colorAmount(byId('live-pnl'), pnl);
   byId('live-buffer').textContent = money.format(buffer);
   const label = progress === null ? (breach ? '已触及强平线' : rows.length ? '未设置' : '空仓') : progressLabel(progress, buffer);

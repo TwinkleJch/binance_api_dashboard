@@ -752,7 +752,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(400, {'error': '统计周期可选 day、week、month、symbol。'})
             paged = bucket is not None or any(key not in ('period', 'symbol', 'refresh', 'sync') for key in query)
             try:
-                trade_query = TradeQuery.from_params(query) if paged else None
+                trade_query = TradeQuery.from_params(query, statistics=bucket is not None) if paged else None
             except ValueError as error:
                 return self.reply(400, {'error': str(error)})
             return self.reply(*gateway.read_trades(symbol, period, force, query=trade_query, bucket=bucket,

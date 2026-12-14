@@ -4,9 +4,12 @@ import unittest
 from decimal import Decimal
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
+from unittest.mock import Mock
 
 from agent_mcp import PROTOCOL_VERSION
-from gateway import Handler
+from cache import Cache, trade_row
+from gateway import Gateway, Handler
+from history import history_start
 
 
 class MCPGatewayStub:
@@ -118,6 +121,67 @@ class AgentMCPApiTest(unittest.TestCase):
         self.assertEqual(self.gateway.call['query'].limit, 25)
         self.assertEqual(self.gateway.call['query'].filters, {'price': '>=25000'})
         self.assertFalse(self.gateway.call['request_history'])
+
+    def test_trade_statistics_tool_sorts_aggregates_by_exact_amount(self):
+        end = 1_800_000_000_000
+        start = history_start(end, 7)
+        client = Mock()
+        client.exchange_ms.return_value = end
+        cache = Cache(':memory:')
+        gateway = Gateway(client, cache)
+        self.addCleanup(gateway.close)
+        values = [
+            ('AAAUSDT', '9'), ('BBBUSDT', '5000'), ('CCCUSDT', '9007199254740992.01'),
+            ('DDDUSDT', '9007199254740991.02'), ('DDDUSDT', '1'),
+        ]
+        for trade_id, (symbol, amount) in enumerate(values, 1):
+            cache.save_history('trade', symbol, [trade_row({
+                'symbol': symbol, 'id': trade_id, 'orderId': 10, 'time': end - 1000,
+                'quoteQty': amount, 'realizedPnl': amount, 'commission': '0.01',
+                'commissionAsset': 'USDT',
+            })], start, end, covered=True)
+        self.server.gateway = gateway
+
+        _, descending, _ = self.request({
+            'jsonrpc': '2.0', 'id': 8, 'method': 'tools/call',
+            'params': {'name': 'get_trade_statistics', 'arguments': {
+                'bucket': 'symbol', 'sort': 'quoteQty', 'order': 'desc',
+                'page': 1, 'limit': 2, 'sync': False,
+            }},
+        })
+        page = descending['result']['structuredContent']['data']
+        self.assertEqual([row['symbol'] for row in page['data']], ['DDDUSDT', 'CCCUSDT'])
+        self.assertEqual(page['pagination'], {'page': 1, 'pages': 2, 'limit': 2, 'total': 4})
+
+        _, ascending, _ = self.request({
+            'jsonrpc': '2.0', 'id': 9, 'method': 'tools/call',
+            'params': {'name': 'get_trade_statistics', 'arguments': {
+                'bucket': 'symbol', 'sort': 'quoteQty', 'order': 'asc',
+                'sync': False,
+            }},
+        })
+        rows = ascending['result']['structuredContent']['data']['data']
+        self.assertEqual([row['symbol'] for row in rows], ['AAAUSDT', 'BBBUSDT', 'CCCUSDT', 'DDDUSDT'])
+
+    def test_statistics_sort_options_match_the_tool_contract(self):
+        _, listed, _ = self.request({'jsonrpc': '2.0', 'id': 10, 'method': 'tools/list'})
+        tool = next(item for item in listed['result']['tools'] if item['name'] == 'get_trade_statistics')
+        fields = tool['inputSchema']['properties']['sort']['enum']
+        self.assertCountEqual(fields, ['period', 'time', 'symbol', 'count', 'quoteQty', 'realizedPnl'])
+        self.assertEqual(tool['inputSchema']['properties']['sort']['default'], 'period')
+        self.request({
+            'jsonrpc': '2.0', 'id': 11, 'method': 'tools/call',
+            'params': {'name': 'get_trade_statistics', 'arguments': {}},
+        })
+        query = self.gateway.call['query']
+        self.assertEqual((query.sort, query.order), ('period', 'desc'))
+        for field, expected in [('time', 200), ('count', 200), ('price', 400), ('commission', 400)]:
+            with self.subTest(sort=field):
+                _, response, _ = self.request({
+                    'jsonrpc': '2.0', 'id': 11, 'method': 'tools/call',
+                    'params': {'name': 'get_trade_statistics', 'arguments': {'sort': field}},
+                })
+                self.assertEqual(response['result']['structuredContent']['httpStatus'], expected)
 
     def test_scenario_tool_preserves_decimal_inputs(self):
         status, response, _ = self.request({

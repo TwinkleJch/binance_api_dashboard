@@ -66,4 +66,7 @@ macOS 和 Linux 可用环境变量提供凭据。在项目根目录为两个终�
 ~~~powershell
 python -m unittest discover -s binance-gateway -v
 python -m unittest discover -s binance-web -v
+node --test .\binance-web\test_risk_format.js
 ~~~
+
+前端边界格式化测试使用 Node.js 内置测试运行器，不需要安装 npm 包；Node.js 只用于开发和验证，运行项目仍不需要 Node.js。

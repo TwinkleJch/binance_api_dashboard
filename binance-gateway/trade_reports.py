@@ -17,6 +17,7 @@ BUCKETS = {
 NUMERIC_FIELDS = ('price', 'quoteQty', 'qty', 'realizedPnl', 'commission')
 FILTER_FIELDS = ('symbol', 'time', *NUMERIC_FIELDS, 'orderId')
 SORT_FIELDS = (*FILTER_FIELDS, 'side')
+STATISTICS_SORT_FIELDS = ('period', 'time', 'symbol', 'count', 'quoteQty', 'realizedPnl')
 NUMBER_TOKEN = r'-?(?:\d+(?:\.\d*)?|\.\d+)'
 COMPARISON = re.compile(rf'(>=|<=|>|<|=)\s*({NUMBER_TOKEN})')
 RANGE = re.compile(rf'({NUMBER_TOKEN})\s*\.\.\s*({NUMBER_TOKEN})')
@@ -68,15 +69,17 @@ class TradeQuery:
     filters: dict
 
     @classmethod
-    def from_params(cls, params):
+    def from_params(cls, params, *, statistics=False):
         def first(key, default):
             return params.get(key, [default])[0]
 
+        sort_fields = STATISTICS_SORT_FIELDS if statistics else SORT_FIELDS
+        default_sort = 'period' if statistics else 'time'
         page, limit = first('page', '1'), first('limit', '50')
-        side, sort, order = first('side', 'all'), first('sort', 'time'), first('order', 'desc')
+        side, sort, order = first('side', 'all'), first('sort', default_sort), first('order', 'desc')
         if not re.fullmatch(r'[1-9][0-9]{0,8}', page) or not re.fullmatch(r'[1-9][0-9]{0,2}', limit) or int(limit) > 200:
             raise ValueError('page 必须为正整数，limit 可选 1 至 200。')
-        if side not in ('all', 'BUY', 'SELL') or sort not in SORT_FIELDS or order not in ('asc', 'desc'):
+        if side not in ('all', 'BUY', 'SELL') or sort not in sort_fields or order not in ('asc', 'desc'):
             raise ValueError('成交排序或方向参数无效。')
         filters = {field: first('filter.' + field, '').strip().lower() for field in FILTER_FIELDS}
         if any(len(value) > 80 for value in filters.values()):
@@ -86,6 +89,11 @@ class TradeQuery:
 
 def json_field(field):
     return f"json_extract(json, '$.{field}')"
+
+
+def decimal_compare(left, right):
+    left_value, right_value = Decimal(left), Decimal(right)
+    return (left_value > right_value) - (left_value < right_value)
 
 
 def numeric_filter(field, query):
@@ -172,12 +180,23 @@ def read_trade_statistics(db, start, end, symbol, query, bucket):
     groups = f'SELECT {grouping} FROM records WHERE {where} GROUP BY period, symbol'
     total, = db.execute(f'SELECT COUNT(*) FROM ({groups})', values).fetchone()
     page = pagination(query, total)
+    direction = query.order.upper()
+    if query.sort in ('period', 'time'):
+        ordering = f'period {direction}, symbol'
+    elif query.sort == 'symbol':
+        ordering = f'symbol {direction}, period DESC'
+    elif query.sort == 'count':
+        ordering = f'count {direction}, period DESC, symbol'
+    elif query.sort in ('quoteQty', 'realizedPnl'):
+        ordering = f'({query.sort} IS NULL), {query.sort} COLLATE DECIMAL {direction}, period DESC, symbol'
+    else:
+        raise ValueError('成交统计排序字段无效。')
     rows = db.execute(f'''
-        SELECT {grouping}, COUNT(*), decimal_sum({json_field('quoteQty')}),
-               decimal_sum({json_field('realizedPnl')}),
+        SELECT {grouping}, COUNT(*) AS count, decimal_sum({json_field('quoteQty')}) AS quoteQty,
+               decimal_sum({json_field('realizedPnl')}) AS realizedPnl,
                commission_totals({json_field('commissionAsset')}, {json_field('commission')})
         FROM records WHERE {where} GROUP BY period, symbol
-        ORDER BY period DESC, symbol LIMIT ? OFFSET ?
+        ORDER BY {ordering} LIMIT ? OFFSET ?
     ''', (*values, query.limit, (page['page'] - 1) * query.limit)).fetchall()
     return [{'period': period, 'symbol': name, 'count': count, 'quoteQty': amount,
              'realizedPnl': pnl, 'fees': json.loads(fees)}

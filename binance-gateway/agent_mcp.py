@@ -6,7 +6,7 @@ import re
 from decimal import Decimal
 
 from history import PERIODS
-from trade_reports import BUCKETS, TradeQuery
+from trade_reports import BUCKETS, FILTER_FIELDS, SORT_FIELDS, STATISTICS_SORT_FIELDS, TradeQuery
 
 
 PROTOCOL_VERSION = '2025-11-25'
@@ -16,12 +16,6 @@ SUPPORTED_PROTOCOL_VERSIONS = {
     '2025-03-26',
 }
 SYMBOL_PATTERN = re.compile(r'[A-Z0-9_]{1,30}')
-FILTER_FIELDS = (
-    'symbol', 'time', 'price', 'quoteQty', 'qty', 'realizedPnl', 'commission', 'orderId',
-)
-TRADE_SORT_FIELDS = (
-    'symbol', 'time', 'price', 'quoteQty', 'qty', 'realizedPnl', 'commission', 'orderId', 'side',
-)
 EMPTY_SCHEMA = {'type': 'object', 'properties': {}, 'additionalProperties': False}
 PERIOD_SCHEMA = {'type': 'string', 'enum': ['7day', '1month', '3month'], 'default': '3month'}
 FILTER_SCHEMA = {
@@ -57,7 +51,7 @@ TRADE_QUERY_PROPERTIES = {
     'page': {'type': 'integer', 'minimum': 1, 'default': 1},
     'limit': {'type': 'integer', 'minimum': 1, 'maximum': 200, 'default': 50},
     'side': {'type': 'string', 'enum': ['all', 'BUY', 'SELL'], 'default': 'all'},
-    'sort': {'type': 'string', 'enum': list(TRADE_SORT_FIELDS), 'default': 'time'},
+    'sort': {'type': 'string', 'enum': list(SORT_FIELDS), 'default': 'time'},
     'order': {'type': 'string', 'enum': ['asc', 'desc'], 'default': 'desc'},
     'filters': FILTER_SCHEMA,
 }
@@ -121,8 +115,9 @@ TOOLS = [
     }),
     _tool('query_trades', '分页查询成交明细，支持方向、排序和字段筛选。筛选发生在完整选择区间后再分页。金额筛选可用 >=、<=、>、<、= 或 lower..upper。',
           TRADE_QUERY_PROPERTIES),
-    _tool('get_trade_statistics', '按北京时间日、周、月或合约汇总成交笔数、成交额、已实现盈亏和分币种手续费。支持与成交明细相同的筛选和分页。', {
+    _tool('get_trade_statistics', '按北京时间日、周、月或合约汇总成交笔数、成交额、已实现盈亏和分币种手续费。先筛选成交，再按汇总字段排序和分页。', {
         **TRADE_QUERY_PROPERTIES,
+        'sort': {'type': 'string', 'enum': list(STATISTICS_SORT_FIELDS), 'default': 'period'},
         'bucket': {'type': 'string', 'enum': list(BUCKETS), 'default': 'day'},
     }),
     _tool('get_trade_review', '读取看板成交复盘数据，按订单聚合部分成交并提供价格标记、成交前后净持仓、净持仓阶梯和历史覆盖状态。', {
@@ -161,14 +156,7 @@ def _symbol(arguments, *, required=False):
     return value
 
 
-def _trade_query(arguments):
-    values = {
-        'page': arguments.get('page', 1),
-        'limit': arguments.get('limit', 50),
-        'side': arguments.get('side', 'all'),
-        'sort': arguments.get('sort', 'time'),
-        'order': arguments.get('order', 'desc'),
-    }
+def _trade_query(arguments, *, statistics=False):
     filters = arguments.get('filters', {})
     if not isinstance(filters, dict):
         raise ValueError('filters 必须是 JSON 对象。')
@@ -176,12 +164,16 @@ def _trade_query(arguments):
         raise ValueError('filters 包含不支持的字段。')
     if any(not isinstance(value, str) for value in filters.values()):
         raise ValueError('filters 中的筛选条件必须是字符串。')
-    for field, value in values.items():
+    params = {}
+    for field in ('page', 'limit', 'side', 'sort', 'order'):
+        if field not in arguments:
+            continue
+        value = arguments[field]
         if isinstance(value, bool) or not isinstance(value, (str, int, Decimal)):
             raise ValueError(f'{field} 参数无效。')
-    params = {key: [str(value)] for key, value in values.items()}
+        params[field] = [str(value)]
     params.update({f'filter.{key}': [value] for key, value in filters.items()})
-    return TradeQuery.from_params(params)
+    return TradeQuery.from_params(params, statistics=statistics)
 
 
 def _validate_arguments(name, arguments):
@@ -236,7 +228,7 @@ def call_tool(gateway, name, arguments):
                     raise ValueError('bucket 可选 day、week、month、symbol。')
             return gateway.read_trades(
                 _symbol(arguments), _period(arguments), _boolean(arguments, 'refresh'),
-                query=_trade_query(arguments), bucket=bucket,
+                query=_trade_query(arguments, statistics=bucket is not None), bucket=bucket,
                 request_history=_boolean(arguments, 'sync', True),
             )
         if name == 'get_trade_review':

@@ -217,7 +217,7 @@ while True:
 
 ### /v1/orders
 
-委托历史默认查询近 3 个月，可通过 period=7day、1month 或 3month 指定窗口。推荐提供 symbol。指定 symbol 时网关会安排该合约的历史查询，refresh=1 会强制补查缺口。省略 symbol 时只读取本机已缓存的委托记录，不会发现并补齐所有合约的历史。
+委托历史默认查询近 3 个月，可通过 period=7day、1month 或 3month 指定窗口。推荐提供 symbol。指定 symbol 时网关会安排该合约的历史查询，refresh=1 会强制补查缺失区间，并重查已覆盖范围内未完成委托所在的窗口。私有流重连后也会执行未完成委托状态校准。省略 symbol 时只读取本机已缓存的委托记录，不会发现并补齐所有合约的历史。
 
 响应包含 symbol、period、from、to、history 和 data。history.state、history.error 与 history.coveredRanges 描述补查状态和已覆盖区间。记录字段与当前挂单结构相近，并附带 current，表示该委托目前是否仍在挂单集合中。此接口不提供分页，查询全合约或长时间范围时应预期返回较多记录。
 
@@ -258,6 +258,8 @@ while True:
 使用与成交查询相同的 period、symbol、sync、refresh、分页和筛选参数，另有 bucket。bucket 可选 day、week、month 或 symbol，默认为 day。日、周和月按北京时间分组，周从周一开始。
 
 每条汇总包含 period、symbol、count、quoteQty、realizedPnl、fees、quoteAsset 和 marginAsset。fees 是按手续费资产分组的数组，每项包含 asset 和 amount。bucket=symbol 时 period 为 null。金额以十进制字符串返回。
+
+统计排序的 sort 可选 period、time、symbol、count、quoteQty 或 realizedPnl。time 为向后兼容别名，按 period 排序；默认 period 降序。quoteQty 和 realizedPnl 按精确十进制数排序，不使用二进制浮点近似。fees 包含多个资产，不能作为单一数值排序。统计不支持的 sort 值会返回 HTTP 400。
 
 ### /v1/review
 

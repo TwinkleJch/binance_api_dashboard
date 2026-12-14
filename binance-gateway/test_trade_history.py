@@ -204,6 +204,31 @@ class TradeHistoryTest(unittest.TestCase):
         self.assertEqual(weekly[0]['fees'], [{'asset': 'BNB', 'amount': '0.03'}, {'asset': 'USDT', 'amount': '0.02'}])
         self.assertEqual((by_symbol[0]['period'], by_symbol[0]['count']), (None, 3))
 
+    def test_statistics_sort_uses_group_totals_and_stable_ties(self):
+        cache = Cache(':memory:')
+        self.addCleanup(cache.close)
+        end = 1_800_000_000_000
+        start = end - DAY_MS
+        for symbol, stamp, profits in [('AAAUSDT', start, ['-2']), ('AAAUSDT', end, ['-5', '-5']),
+                                       ('BBBUSDT', end, ['-2']), ('CCCUSDT', end, [None])]:
+            rows = [trade_row({'symbol': symbol, 'id': stamp + index, 'orderId': 1,
+                               'time': stamp, 'realizedPnl': profit}) for index, profit in enumerate(profits)]
+            cache.save_history('trade', symbol, rows, start, end, covered=True)
+
+        def groups(**options):
+            query = TradeQuery.from_params({name: [value] for name, value in options.items()}, statistics=True)
+            rows, _ = cache.read_trade_statistics(start, end, None, query, 'day')
+            return [(row['symbol'], row['realizedPnl']) for row in rows]
+
+        older, newer = ('AAAUSDT', '-2'), ('AAAUSDT', '-10')
+        other, missing = ('BBBUSDT', '-2'), ('CCCUSDT', None)
+        self.assertEqual(groups(), [newer, other, missing, older])
+        self.assertEqual(groups(sort='time', order='asc'), [older, newer, other, missing])
+        self.assertEqual(groups(sort='symbol'), [missing, other, newer, older])
+        self.assertEqual(groups(sort='count', order='asc'), [other, missing, older, newer])
+        self.assertEqual(groups(sort='realizedPnl'), [other, older, newer, missing])
+        self.assertEqual(groups(sort='realizedPnl', order='asc', page='2', limit='2'), [older, missing])
+
     def test_shared_ranges_reports_only_time_covered_for_every_symbol(self):
         cache = Cache(':memory:')
         cache.save_history('trade', 'BTCUSDC', [], 100, 300, covered=True)

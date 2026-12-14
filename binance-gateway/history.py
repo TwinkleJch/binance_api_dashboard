@@ -38,12 +38,15 @@ class History:
         self.publish = publish
         self.ready = threading.Condition()
         self.jobs = {}
+        self.stream_connected = False
         self.trade_interval = TRADE_FALLBACK_INTERVAL
 
     def request(self, group, symbol, days, *, force=False):
         with self.ready:
             key = group, symbol
             job = self.jobs.setdefault(key, {'days': 0, 'due': 0, 'state': 'queued', 'error': None})
+            if group == 'orders' and (force or (self.stream_connected and days > job['days'])):
+                job['refresh'] = True
             if days > job['days']:
                 job['days'] = days
                 if job['state'] not in ('loading', 'error'):
@@ -80,10 +83,13 @@ class History:
 
     def stream_changed(self, connected):
         with self.ready:
+            self.stream_connected = connected
             self.trade_interval = TRADE_INTERVAL if connected else TRADE_FALLBACK_INTERVAL
             for key, job in self.jobs.items():
                 if key != TRADE_DISCOVERY and (not connected or key[0] == 'trades'):
                     continue
+                if connected and key[0] == 'orders':
+                    job['refresh'] = True
                 if job['state'] == 'loading':
                     job['catchUp'] = True
                 elif job['state'] != 'error':
@@ -109,10 +115,11 @@ class History:
                     queued = TRADE_DISCOVERY, discovery
                 key, job = queued
                 days = job['days']
+                refresh = job.pop('refresh', False)
                 job.update(state='loading', error=None)
             state, error, delay = 'ready', None, 60
             try:
-                if not self._fetch(*key, days):
+                if not self._fetch(*key, days, refresh=refresh):
                     state = 'partial'
                     error = '部分时段达到币安查询上限。'
             except BinanceError as failure:
@@ -121,6 +128,8 @@ class History:
                 state, error, delay = 'error', '币安历史记录字段不完整。', 15
             with self.ready:
                 catch_up = job.pop('catchUp', False)
+                if refresh and state in ('error', 'partial'):
+                    job['refresh'] = True
                 if (job['days'] > days or catch_up) and state != 'error':
                     job.update(state='queued', error=None, due=0)
                 else:
@@ -129,7 +138,7 @@ class History:
                     job.update(state=state, error=error, due=time.monotonic() + delay)
             self.publish(key[0])
 
-    def _fetch(self, group, symbol, days):
+    def _fetch(self, group, symbol, days, *, refresh=False):
         end = self.client.exchange_ms()
         start = history_start(end, days)
         if group == 'trades':
@@ -137,13 +146,27 @@ class History:
             end -= TRADE_SETTLE_MS
             if symbol is None:
                 return self._discover_trade_symbols(start, end, days)
-        return self._fetch_windows(KINDS[group], symbol, start, end)
+        return self._fetch_windows(KINDS[group], symbol, start, end, refresh=refresh)
 
-    def _fetch_windows(self, kinds, symbol, start, end):
+    def _fetch_windows(self, kinds, symbol, start, end, *, refresh=False):
         windows = []
         for kind in kinds:
             covered = self.cache.ranges(kind, symbol, start, end)
             gaps = list(missing_ranges(covered, start, end))
+            if refresh and covered and kind in ORDER_GROUPS:
+                refresh_windows = set()
+                for stamp in self.cache.unfinished_order_times(kind, symbol, start, end):
+                    if any(first <= stamp <= last for first, last in gaps):
+                        continue
+                    last = end - ((end - stamp) // WINDOW_MS) * WINDOW_MS
+                    refresh_windows.add((max(start, last - WINDOW_MS + 1), last))
+                merged = []
+                for first, last in sorted((*gaps, *refresh_windows)):
+                    if merged and first <= merged[-1][1] + 1:
+                        merged[-1] = merged[-1][0], max(merged[-1][1], last)
+                    else:
+                        merged.append((first, last))
+                gaps = merged
             if kind in ('trade', TRADE_SYMBOLS) and covered and gaps:
                 # 合并重叠区间，接收已经标记为覆盖的迟到成交或收入。
                 overlap_start = max(start, min(covered[-1][1] + 1, end) - TRADE_OVERLAP_MS)

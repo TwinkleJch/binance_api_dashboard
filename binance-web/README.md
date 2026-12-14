@@ -23,6 +23,7 @@
 ## 目录内容
 
 - binance-um-scenario.html 是看板和试算页面。
+- `risk-format.js` 供实时看板和试算页共用。比率四舍五入到 100.00% 时，按剩余缓冲区分未触线、刚好触线和已越线。离线使用时，请将这个脚本与 HTML 文件放在同一目录。
 - binance_um_live.py 是本地 Web 服务。
 - binance_positions.py、binance_um_snapshot.py 和 binance_um_positions.py 是账户数据与快照模块及命令入口。
 - binance-um-icon.png 是页面图标。

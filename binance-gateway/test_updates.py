@@ -1,9 +1,15 @@
+import json
+import threading
+import time
 import unittest
-from unittest.mock import Mock
+from http.server import ThreadingHTTPServer
+from unittest.mock import Mock, patch
+from urllib.request import urlopen
 
 from binance_client import BinanceError, epoch_ms
-from cache import Cache, order_row
-from gateway import Gateway
+from cache import Cache, DAY_MS, order_row
+from gateway import Gateway, Handler
+from history import WINDOW_MS, history_start
 
 
 class GatewayUpdatesTest(unittest.TestCase):
@@ -88,3 +94,173 @@ class GatewayUpdatesTest(unittest.TestCase):
             restarted.updates.read(current['cursor'])['changed'],
             ['account', 'market', 'orders', 'settings', 'trades'],
         )
+
+    def start_history_worker(self):
+        worker = threading.Thread(target=self.gateway.history.run, daemon=True)
+        worker.start()
+        self.gateway.threads.append(worker)
+
+    def wait_for_orders(self, symbol, period='7day', expected_state='ready'):
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            _, result = self.gateway.read_history('orders', symbol, period)
+            if result['history']['state'] not in ('queued', 'loading'):
+                self.assertEqual(result['history']['state'], expected_state, result['history'])
+                return result
+            time.sleep(0.01)
+        self.fail('委托历史补查未完成')
+
+    def test_reconnect_refreshes_cached_order_status_through_http(self):
+        symbol = 'BTCUSDT'
+        start = history_start(self.stamp, 7)
+        cached = order_row('ordinary', {
+            'symbol': symbol, 'orderId': 42, 'time': start + DAY_MS,
+            'status': 'NEW', 'updateTime': start + DAY_MS,
+        })
+        cached_conditional = order_row('conditional', {
+            'symbol': symbol, 'algoId': 84, 'createTime': start + 2 * DAY_MS,
+            'algoStatus': 'NEW', 'updateTime': start + 2 * DAY_MS,
+        })
+        self.gateway.cache.save_history('ordinary', symbol, [cached], start, self.stamp, covered=True)
+        self.gateway.cache.save_history('conditional', symbol, [cached_conditional], start, self.stamp, covered=True)
+
+        def fetch(endpoint, **params):
+            if endpoint == '/fapi/v1/allOrders':
+                return [{
+                    'symbol': symbol, 'orderId': 42, 'time': cached['time'],
+                    'status': 'FILLED', 'updateTime': self.stamp,
+                }]
+            if endpoint == '/fapi/v1/allAlgoOrders':
+                return [{
+                    'symbol': symbol, 'algoId': 84, 'createTime': cached_conditional['time'],
+                    'algoStatus': 'FINISHED', 'updateTime': self.stamp,
+                }]
+            return []
+
+        self.client.get.return_value = []
+        self.start_history_worker()
+        initial = self.wait_for_orders(symbol)
+        self.assertEqual([row['status'] for row in initial['data']], ['NEW', 'NEW'])
+        self.client.get.reset_mock()
+        self.client.get.side_effect = fetch
+        self.gateway.history.stream_changed(False)
+        self.gateway.history.stream_changed(True)
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        server.gateway = self.gateway
+        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+        server_thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server_thread.join)
+        self.addCleanup(server.shutdown)
+
+        url = f'http://127.0.0.1:{server.server_port}/v1/orders?symbol={symbol}&period=7day'
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            with urlopen(url, timeout=1) as response:
+                result = json.load(response)
+            if result['history']['state'] == 'ready':
+                break
+            time.sleep(0.01)
+
+        self.assertEqual(result['history']['state'], 'ready')
+        self.assertEqual({row['kind']: row['status'] for row in result['data']}, {
+            'ordinary': 'FILLED', 'conditional': 'FINISHED',
+        })
+        calls = self.client.get.call_args_list
+        self.assertCountEqual([call.args[0] for call in calls], ['/fapi/v1/allOrders', '/fapi/v1/allAlgoOrders'])
+        self.assertTrue(all(call.kwargs['endTime'] - call.kwargs['startTime'] + 1 <= WINDOW_MS for call in calls))
+
+    def test_force_history_refresh_rechecks_open_orders_in_covered_windows(self):
+        symbol = 'BTCUSDT'
+        start = history_start(self.stamp, 7)
+        cached = order_row('ordinary', {
+            'symbol': symbol, 'orderId': 43, 'time': start + DAY_MS,
+            'status': 'PARTIALLY_FILLED', 'updateTime': start + DAY_MS,
+        })
+        self.gateway.cache.save_history('ordinary', symbol, [cached], start, self.stamp, covered=True)
+        self.gateway.cache.save_history('conditional', symbol, [], start, self.stamp, covered=True)
+        self.client.get.return_value = []
+        self.start_history_worker()
+        self.assertEqual(self.wait_for_orders(symbol)['data'][0]['status'], 'PARTIALLY_FILLED')
+        self.client.get.reset_mock()
+        self.client.get.side_effect = lambda endpoint, **params: [{
+            'symbol': symbol, 'orderId': 43, 'time': cached['time'],
+            'status': 'FILLED', 'updateTime': self.stamp,
+        }] if endpoint == '/fapi/v1/allOrders' else []
+
+        self.gateway.read_history('orders', symbol, '7day', force=True)
+        result = self.wait_for_orders(symbol)
+        self.assertEqual(result['data'][0]['status'], 'FILLED')
+        self.assertEqual(self.client.get.call_count, 1)
+        call = self.client.get.call_args
+        self.assertEqual(call.args, ('/fapi/v1/allOrders',))
+        params = call.kwargs
+        self.assertLessEqual(params['endTime'] - params['startTime'] + 1, WINDOW_MS)
+
+    def test_first_request_and_longer_history_after_stream_connect_refresh_cached_orders(self):
+        symbol = 'BTCUSDT'
+        start = history_start(self.stamp, 90)
+        orders = [{'symbol': symbol, 'orderId': days, 'time': self.stamp - days * DAY_MS, 'status': 'NEW'}
+                  for days in (1, 45)]
+        cached = [order_row('ordinary', order) for order in orders]
+        self.gateway.cache.save_history('ordinary', symbol, cached, start, self.stamp, covered=True)
+        self.gateway.cache.save_history('conditional', symbol, [], start, self.stamp, covered=True)
+
+        def fetch(endpoint, **params):
+            return [{**order, 'status': 'FILLED', 'updateTime': self.stamp} for order in orders
+                    if params['startTime'] <= order['time'] <= params['endTime']]
+
+        self.gateway.history.stream_changed(True)
+        self.client.get.side_effect = fetch
+        self.start_history_worker()
+        result = self.wait_for_orders(symbol)
+        self.assertEqual([row['status'] for row in result['data']], ['FILLED'])
+        self.client.get.assert_called_once()
+        result = self.wait_for_orders(symbol, '3month')
+        self.assertEqual([row['status'] for row in result['data']], ['FILLED', 'FILLED'])
+        self.assertEqual(self.client.get.call_count, 2)
+
+    @patch('history.time')
+    def test_failed_order_refresh_is_retried_after_backoff(self, clock):
+        symbol = 'BTCUSDT'
+        start = history_start(self.stamp, 7)
+        order = {'symbol': symbol, 'orderId': 45, 'time': start + DAY_MS, 'status': 'NEW'}
+        self.gateway.cache.save_history('ordinary', symbol, [order_row('ordinary', order)], start, self.stamp, covered=True)
+        self.gateway.cache.save_history('conditional', symbol, [], start, self.stamp, covered=True)
+        self.client.get.side_effect = [BinanceError('temporary', retry_after=30), [
+            {**order, 'status': 'FILLED', 'updateTime': self.stamp},
+        ]]
+
+        clock.monotonic.return_value = 100
+        self.gateway.read_history('orders', symbol, '7day', force=True)
+        self.start_history_worker()
+        self.wait_for_orders(symbol, expected_state='error')
+        clock.monotonic.return_value = 129
+        self.wait_for_orders(symbol, expected_state='error')
+        self.client.get.assert_called_once()
+        clock.monotonic.return_value = 130
+        result = self.wait_for_orders(symbol)
+        self.assertEqual(result['data'][0]['status'], 'FILLED')
+        self.assertEqual(self.client.get.call_count, 2)
+
+    def test_refresh_combines_recent_gap_and_open_orders_without_rescanning_closed_orders(self):
+        symbol = 'BTCUSDT'
+        start = history_start(self.stamp, 90)
+        recent = self.stamp - DAY_MS
+        rows = [order_row('ordinary', {
+            'symbol': symbol, 'orderId': ident, 'time': stamp, 'status': status,
+        }) for ident, stamp, status in [(1, start, 'FILLED'), (2, recent, 'NEW'), (3, recent + 1, 'PARTIALLY_FILLED')]]
+        self.gateway.cache.save_history('ordinary', symbol, rows, start, self.stamp - 1000, covered=True)
+        self.gateway.cache.save_history('conditional', symbol, [], start, self.stamp, covered=True)
+        self.client.get.return_value = []
+
+        self.gateway.read_history('orders', symbol, '3month', force=True)
+        self.start_history_worker()
+        self.wait_for_orders(symbol, '3month')
+
+        self.client.get.assert_called_once()
+        call = self.client.get.call_args
+        self.assertEqual(call.args, ('/fapi/v1/allOrders',))
+        self.assertLessEqual(call.kwargs['startTime'], recent)
+        self.assertEqual(call.kwargs['endTime'], self.stamp)
+        self.assertLessEqual(self.stamp - call.kwargs['startTime'] + 1, WINDOW_MS)

@@ -20,6 +20,7 @@ from binance_um_snapshot import build_snapshot, cross_account_sample, read_cross
 HOST, PORT = '127.0.0.1', 8765
 GATEWAY_PORT = 8766
 PAGE = Path(__file__).with_name('binance-um-scenario.html')
+RISK_FORMAT = PAGE.with_name('risk-format.js')
 ICON = PAGE.with_name('binance-um-icon.png')
 POLL_SECONDS = 10
 RECORD_PERIODS = {
@@ -837,7 +838,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'no-referrer')
         self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
-        self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -850,6 +851,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path in ('/', '/live', '/scenario', '/orders', '/trades', '/stats', '/review'):
             return self.reply(200, 'text/html; charset=utf-8', PAGE.read_bytes())
+        if path == '/risk-format.js':
+            return self.reply(200, 'text/javascript; charset=utf-8', RISK_FORMAT.read_bytes())
         if path in ('/favicon.ico', '/' + ICON.name):
             return self.reply(200, 'image/png', ICON.read_bytes())
         order_paths = ('/api/symbols', '/api/order-symbols', '/api/open-orders', '/api/orders')

@@ -3,6 +3,7 @@ import threading
 import unittest
 from decimal import Decimal
 from http.server import ThreadingHTTPServer
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from gateway import Handler
@@ -42,6 +43,17 @@ class ReviewGatewayStub:
             'request_history': request_history,
         }
         return 200, {'symbol': symbol, 'period': period, 'positionAvailable': True}
+
+    def read_trades(self, symbol, period, force, *, query, bucket, request_history):
+        self.request = {
+            'symbol': symbol,
+            'period': period,
+            'force': force,
+            'query': query,
+            'bucket': bucket,
+            'request_history': request_history,
+        }
+        return 200, {'data': []}
 
 
 class AgentApiRouteTest(unittest.TestCase):
@@ -115,3 +127,26 @@ class AgentApiRouteTest(unittest.TestCase):
         with urlopen(path) as response:
             payload = json.load(response)
         self.assertEqual(payload['firstFundingLineStep'], 2)
+
+    def test_trade_statistics_route_parses_aggregate_sort_fields(self):
+        base = f'http://127.0.0.1:{self.server.server_port}/v1'
+        with urlopen(base + '/trade-stats'):
+            query = self.gateway.request['query']
+            self.assertEqual((query.sort, query.order), ('period', 'desc'))
+
+        url = base + '/trade-stats?bucket=symbol&sort=quoteQty&order=asc&sync=0'
+        with urlopen(url) as response:
+            payload = json.load(response)
+
+        self.assertEqual(payload['data'], [])
+        self.assertEqual(self.gateway.request['query'].sort, 'quoteQty')
+        self.assertEqual(self.gateway.request['query'].order, 'asc')
+        self.assertEqual(self.gateway.request['bucket'], 'symbol')
+        self.assertFalse(self.gateway.request['request_history'])
+
+        for path in ('/trade-stats?bucket=symbol&sort=price', '/trades?sort=count'):
+            with self.subTest(path=path):
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(base + path)
+                self.assertEqual(error.exception.code, 400)
+                error.exception.close()

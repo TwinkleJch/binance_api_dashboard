@@ -6,7 +6,8 @@ import threading
 from contextlib import closing
 from decimal import Decimal
 
-from trade_reports import CommissionTotals, DecimalSum, read_trade_page, read_trade_statistics
+from trade_reports import (CommissionTotals, DecimalSum, decimal_compare, read_trade_page,
+                           read_trade_statistics)
 
 
 ORDER_GROUPS = ('ordinary', 'conditional')
@@ -127,6 +128,7 @@ class Cache:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.create_aggregate('decimal_sum', 1, DecimalSum)
         self.db.create_aggregate('commission_totals', 2, CommissionTotals)
+        self.db.create_collation('DECIMAL', decimal_compare)
         self.db.execute('PRAGMA journal_mode=WAL')
         self.db.executescript('''
             CREATE TABLE IF NOT EXISTS snapshots (
@@ -317,3 +319,12 @@ class Cache:
                 AND created BETWEEN ? AND ?{symbol_clause} ORDER BY updated DESC, id DESC
             ''', params).fetchall()
         return [json.loads(row[0]) for row in result]
+
+    def unfinished_order_times(self, kind, symbol, start, end):
+        placeholders = ', '.join('?' for _ in OPEN_STATUSES)
+        with self.lock:
+            result = self.db.execute(f'''
+                SELECT DISTINCT created FROM records WHERE kind=? AND symbol=? AND created BETWEEN ? AND ?
+                AND json_extract(json, '$.status') IN ({placeholders})
+            ''', (kind, symbol, start, end, *OPEN_STATUSES)).fetchall()
+        return [stamp for stamp, in result]
