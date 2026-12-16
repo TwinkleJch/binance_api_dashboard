@@ -40,6 +40,17 @@ button:focus-visible,summary:focus-visible,a:focus-visible { outline: 3px solid 
 .source-reading[data-state=ok] .source-state::before { background: var(--green); }
 .source-reading[data-state=stale] .source-state::before { background: var(--red); }
 .source-reading[data-state=stale] #feed-status { color: var(--red); }
+.source-reading[data-view=live] { position: relative; width: min(222px, calc(100vw - 104px)); white-space: nowrap; }
+.source-reading[data-state=delayed] .source-state::before { background: #c59622; }
+.source-reading[data-state=interrupted] .source-state::before { background: #cb681f; }
+.source-reading[data-state=interrupted] #feed-status { color: #a54d12; }
+.source-reading[data-detail] { cursor: help; }
+.source-reading[data-detail]:is(:hover,:focus)::after {
+  content: attr(data-detail); position: absolute; right: 0; top: calc(100% + 6px); z-index: 5;
+  width: max-content; max-width: min(330px, calc(100vw - 120px)); padding: 9px 12px;
+  border-radius: 5px; background: var(--ink); color: var(--white); text-align: left;
+  white-space: pre-line; line-height: 1.6; overflow-wrap: anywhere;
+}
 .source-reading time { font-variant-numeric: tabular-nums; }
 .source-controls .action { min-height: 32px; padding: 4px 9px; font-size: 12px; }
 .action { justify-content: center; gap: 7px; border: 1px solid #bdc7bc; padding: 7px 13px; border-radius: 5px; background: var(--white); color: var(--ink); font-weight: 600; min-height: 35px; }
@@ -314,8 +325,9 @@ summary::-webkit-details-marker { display: none; } summary::after { content: '+'
 .live-table-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 9px; }
 #live-board th,#live-board td { text-align: right; } #live-board th:first-child,#live-board td:first-child { text-align: left; }
 .live-table .num { font-family: var(--mono); }
-.live-message { margin: -8px 0 15px; color: var(--red); }
-.live-message:empty { display: none; }
+#live-board .intro p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#live-error { color: var(--red); }
+#live-error:empty, #live-error:not(:empty) + p { display: none; }
 .live-asof { margin: 18px 0 28px; color: var(--muted); font-size: 12px; }
 [hidden] { display: none !important; }
 @media (max-width: 940px) {
@@ -454,8 +466,11 @@ summary::-webkit-details-marker { display: none; } summary::after { content: '+'
   <noscript>请在浏览器中启用 JavaScript 来修改试算价格。</noscript>
 </main>
 <main class="wrap" id="live-board" hidden>
-  <div class="intro"><h1>实时保证金看板</h1><p>U 本位全仓 · 联合保证金 · 约每 10 秒更新</p></div>
-  <p class="live-message" id="live-error" role="status"></p>
+  <div class="intro">
+    <h1>实时保证金看板</h1>
+    <p id="live-error" role="alert"></p>
+    <p>U 本位全仓 · 联合保证金 · 约每 10 秒更新</p>
+  </div>
   <section class="live-summary" aria-label="强平进度与入金线">
     <div class="live-progress" id="live-progress-card"><div class="live-title" id="live-progress-title">线性强平进度</div>
       <div class="live-big" id="live-progress">—</div>
@@ -910,15 +925,26 @@ function renderSource() {
   const source = viewSources.get(activeView);
   byId('feed-controls').hidden = !source;
   if (!source) return;
-  byId('feed-reading').dataset.state = source.state || 'loading';
-  byId('feed-name').textContent = source.name || '数据源';
-  byId('feed-status').textContent = source.status || '等待读取';
+  const reading = byId('feed-reading');
+  reading.dataset.view = activeView;
+  reading.dataset.state = source.state || 'loading';
+  if (source.detail) {
+    reading.dataset.detail = source.detail;
+    reading.tabIndex = 0;
+  } else {
+    delete reading.dataset.detail;
+    reading.removeAttribute('tabindex');
+  }
+  const name = source.name || '数据源', status = source.status || '等待读取';
+  if (byId('feed-name').textContent !== name) byId('feed-name').textContent = name;
+  if (byId('feed-status').textContent !== status) byId('feed-status').textContent = status;
   const time = byId('feed-time');
   const stamp = new Date(source.asOf ?? NaN);
   const timeLabel = source.timeLabel || '上次更新';
   if (Number.isFinite(stamp.getTime())) {
     time.dateTime = stamp.toISOString();
-    time.textContent = timeLabel + ' ' + beijing.format(stamp);
+    const text = timeLabel + ' ' + beijing.format(stamp);
+    if (time.textContent !== text) time.textContent = text;
   } else {
     time.removeAttribute('datetime');
     time.textContent = timeLabel + ' —';
@@ -2974,16 +3000,43 @@ function startLive() {
   let sample, model, quotes = {}, offline = false, error = '';
   let reading = false, busy = false, refreshQueued = false;
   let rendered, expiry;
+  let delayedSince, recoveringSince, warning;
+
+  // 合约轮流异常算同一段中断，估值立即切换，只有提示分级延迟。
+  function marketNotice(now, delayed) {
+    if (delayed) {
+      recoveringSince = undefined;
+      delayedSince ??= now;
+      const elapsed = now - delayedSince;
+      if (elapsed >= 10000) warning = 'interrupted';
+      else if (elapsed >= 3000) warning = 'delayed';
+      const next = elapsed < 3000 ? delayedSince + 3000 : delayedSince + 10000;
+      const label = warning === 'interrupted' ? '行情中断' : warning ? '行情延迟' : '';
+      return {state:warning || 'snapshot', label, next};
+    }
+    if (warning) {
+      recoveringSince ??= now;
+      if (now < recoveringSince + 2000) {
+        return {state:warning, label:'恢复中', next:recoveringSince + 2000};
+      }
+    }
+    delayedSince = recoveringSince = warning = undefined;
+    return {state:'ok', label:'', next:Infinity};
+  }
 
   function show() {
     clearTimeout(expiry);
     let data = sample, markTime, marketValued = false, serverRisk = null;
     const now = Date.now();
     const accountUntil = (sample?.asOfMs ?? Date.parse(sample?.asOf)) + 25000;
-    const stale = Boolean(error || sample?.stale || (offline && sample?.source === 'gateway') ||
-      sample?.privateConnected === false || now >= accountUntil);
+    let critical = error || sample?.error || '';
+    if (!critical && offline && sample?.source !== 'rest') critical = '本机网关已断开。';
+    if (!critical && sample?.privateConnected === false) critical = '账户数据流已断开。';
+    if (!critical && (sample?.stale || now >= accountUntil)) critical = '账户快照已过期。';
+    const stale = Boolean(critical);
     const estimate = sample?.liveRisk;
-    const quoteUntil = estimate?.marketAsOf == null ? Infinity : estimate.marketAsOf + 5000;
+    const offset = estimate?.exchangeOffsetMs ?? 0;
+    let quoteUntil = estimate?.marketAsOf == null ? Infinity : estimate.marketAsOf - offset + 5000;
     const referenceUntil = sample?.marketUntil ?? Infinity;
     let marketError = '';
     if (!stale && estimate?.available && now < Math.min(quoteUntil, referenceUntil)) {
@@ -3020,8 +3073,7 @@ function startLive() {
     } else if (!stale && estimate == null && sample?.marketReady && now < referenceUntil && model?.positions.length) {
       const ticks = model.positions.map(position => quotes[position.symbol]);
       const oldest = Math.min(...ticks.map(tick => tick?.asOf ?? 0));
-      const age = now - oldest;
-      if (age < 5000 && age >= -1000 && oldest >= sample.asOfMs) {
+      if (ticks.every(tick => tick?.asOf <= now + 1000) && now - oldest < 5000 && oldest >= sample.asOfMs) {
         const values = model.positions.map((position, index) => positionAt(position, number(ticks[index].price)));
         const risk = accountAt(model, values);
         if (risk.mm !== null && risk.equity !== null) {
@@ -3034,29 +3086,45 @@ function startLive() {
           }));
           data = {...sample, positions:rows, account:risk};
           markTime = oldest;
+          quoteUntil = oldest + 5000;
           marketValued = true;
+        } else {
+          critical = '最新标记价对应的风险档位无法完整估算。';
         }
+      } else {
+        marketError = '标记价暂不可用。';
       }
     }
-    if (!stale && estimate && !marketValued && !marketError) {
-      marketError = estimate.error || (now >= quoteUntil ? '标记价已过期，使用账户样本。' :
-        now >= referenceUntil ? '折算价或风险档位已过期，使用账户样本。' : '');
-    }
+    if (!critical && estimate && !estimate.available) critical = estimate.error || '实时风险估值不可用。';
+    if (!critical && estimate?.marketErrorKind === 'risk-tier') critical = estimate.marketError;
+    if (!critical && now >= referenceUntil) critical = '折算价或风险档位已过期，使用账户样本。';
+    if (!critical && now >= quoteUntil) marketError = '标记价已过期。';
     if (data && (rendered?.sample !== sample || rendered.settings !== riskSettings || markTime !== rendered?.markTime ||
         marketValued && quotes !== rendered?.quotes)) {
       renderLive(data, serverRisk);
       rendered = {sample, markTime, quotes, settings:riskSettings};
     }
-    byId('live-error').textContent = error || sample?.error || marketError;
-    const status = busy ? '刷新中' : stale ? '更新延迟' : !sample ? '等待读取'
-      : marketValued ? '按标记价估算' : sample.reconciling ? '校准中' : marketError ? '按账户快照' : '账户已校准';
+    const message = byId('live-error');
+    if (message.textContent !== critical) {
+      message.textContent = critical;
+      message.title = critical;
+    }
+    const notice = marketNotice(now, Boolean(!critical && marketError));
+    const basis = marketValued ? '按标记价估算' : marketError ? '按账户快照' :
+      sample?.reconciling ? '校准中' : '账户已校准';
+    const status = critical ? '更新异常' : busy ? '刷新中' : !sample ? '等待读取' :
+      notice.label ? notice.label + ' · ' + basis : basis;
+    const detail = critical || (marketError ? [
+      marketError, basis, '账户校准于 ' + beijing.format(new Date(sample.asOfMs ?? sample.asOf)),
+      estimate?.exchangeOffsetMs == null ? '' : '本机时间修正 ' + offset + ' 毫秒',
+    ].filter(Boolean).join('\n') : '');
     const name = recordsSource(sample, '本机网关');
-    setSource('live', {name, status, busy, asOf:markTime ?? sample?.asOf,
-      timeLabel:marketValued ? '行情时间' : '账户校准于', state:stale ? 'stale' : sample ? 'ok' : 'loading'});
+    setSource('live', {name, status, detail, busy, asOf:markTime ?? sample?.asOf,
+      timeLabel:marketValued ? '行情时间' : '账户校准于', state:critical ? 'stale' : sample ? notice.state : 'loading'});
     if (!stale && sample) {
-      const nextExpiry = Math.min(accountUntil, marketValued ? Math.min(markTime + 5000, referenceUntil) : referenceUntil);
-      if (Number.isFinite(nextExpiry) && nextExpiry > now) expiry = setTimeout(show, nextExpiry - now);
-      else if (accountUntil > now) expiry = setTimeout(show, accountUntil - now);
+      const deadlines = [accountUntil, referenceUntil, quoteUntil, notice.next];
+      const nextExpiry = Math.min(...deadlines.filter(time => time > now));
+      if (Number.isFinite(nextExpiry)) expiry = setTimeout(show, nextExpiry - now);
     }
   }
 

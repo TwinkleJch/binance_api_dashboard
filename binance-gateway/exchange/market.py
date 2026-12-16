@@ -7,7 +7,7 @@ from decimal import Decimal
 
 import websocket
 
-from .binance_client import BinanceError, epoch_ms
+from .binance_client import BinanceError
 
 
 class MarkPrices:
@@ -30,10 +30,13 @@ class MarkPrices:
             self.changed.set()
         self.publish('market')
 
-    def read(self):
-        now = epoch_ms()
+    def read(self, *, include_stale=False):
         with self.lock:
-            return {symbol: tick for symbol, tick in self.prices.items() if now - tick['asOf'] <= 5_000}
+            # 估值端自行校验时效，并区分报价缺失和过期。
+            if include_stale:
+                return self.prices.copy()
+            now = self.client.exchange_ms()
+            return {symbol: tick for symbol, tick in self.prices.items() if -1_000 <= now - tick['asOf'] < 5_000}
 
     def run(self):
         retry = 1
@@ -88,7 +91,7 @@ class MarkPrices:
                 continue
             price = Decimal(event['p'])
             stamp = int(event['E'])
-            if not price.is_finite() or price <= 0 or abs(epoch_ms() - stamp) > 5_000:
+            if not price.is_finite() or price <= 0 or abs(self.client.exchange_ms() - stamp) > 5_000:
                 continue
             with self.lock:
                 previous = self.prices.get(symbol)

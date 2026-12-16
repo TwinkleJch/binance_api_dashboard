@@ -74,7 +74,7 @@ class Gateway:
             self.history.remember_trade_symbols(dict.fromkeys(
                 (row['symbol'] for row in positions['data']), positions['asOf']))
         self.history.request('trades', None, PERIODS['3month'])
-        for task in (self._read_stream, self._poll_account, self._poll_orders, self._poll_inputs,
+        for task in (self._poll_clock, self._read_stream, self._poll_account, self._poll_orders, self._poll_inputs,
                      self.market.run, self.history.run):
             thread = threading.Thread(target=task, name=task.__name__, daemon=True)
             thread.start()
@@ -115,6 +115,17 @@ class Gateway:
         wake.wait(max(0, started + interval - time.monotonic()))
         # 合并短时间内到达的账户事件。
         self.stop.wait(max(0, started + 1 - time.monotonic()))
+
+    def _poll_clock(self):
+        while not self.stop.is_set():
+            try:
+                self.client.sync_time()
+            except BinanceError as error:
+                # 保留上次偏移，校时失败时遵守接口退避时间。
+                self.stop.wait(max(30, error.retry_after))
+            else:
+                self.updates.publish('market')
+                self.stop.wait(300)
 
     def _poll_account(self):
         while not self.stop.is_set():
@@ -429,6 +440,7 @@ class Gateway:
             'reference': reference,
             'marketReady': market_ready,
             'marketUntil': market_until,
+            'exchangeOffsetMs': self.client.offset_ms,
             'reconciling': reconciling,
             'privateConnected': private_ok,
             'riskSettings': risk_settings,
@@ -439,7 +451,7 @@ class Gateway:
         status, payload = self._read_live_inputs(force, wait=wait)
         if status == 200:
             payload['liveRisk'] = calculate_live_risk(
-                payload, payload['riskSettings'], self.market.read(), epoch_ms(),
+                payload, payload['riskSettings'], self.market.read(include_stale=True), epoch_ms(),
             )
         return status, payload
 
@@ -473,7 +485,7 @@ class Gateway:
             return status, live
         try:
             return 200, build_current_scenario_snapshot(
-                live, live['riskSettings'], self.market.read(), epoch_ms(),
+                live, live['riskSettings'], self.market.read(include_stale=True), epoch_ms(),
             )
         except UnsupportedMarginMode as error:
             return 409, {'error': str(error), 'asOf': live.get('asOf'),

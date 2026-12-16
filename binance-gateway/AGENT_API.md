@@ -116,6 +116,8 @@ stream.state 的值包括 connecting、connected 和 reconnecting。snapshots.ac
 
 `liveRisk.available=true` 时，`liveRisk.account` 给出保证金比率、剩余缓冲和入金线等读数。 `valuationBasis=mark-price` 使用可用的持仓标记价，`marketAsOf` 取这些报价的最早时间，`quoteAsOf` 按合约列出各自采样时间。行情缺失、过期或早于账户样本时，`valuationBasis=account-snapshot` 使用同一次校准的账户权益与持仓，`marketAsOf` 为空，`marketError` 提供原因。 `liveRisk.available=false` 时，`account` 和 `positions` 仍可能返回最近的原始账户数据，风险估算要等校准完成。
 
+行情时间戳保留币安原值，账户样本使用本机时间。比较两者时，将行情时间减去 `liveRisk.exchangeOffsetMs`（交易所时间减本机时间，单位毫秒，旧版本默认 0）。回退时 `marketErrorKind` 为 `quote` 表示报价不可用，`risk-tier` 表示最新价格对应的风险档位无法完整估算。
+
 ### /v1/symbols
 
 返回币安当前状态为 `TRADING` 的 U 本位合约，以及当前持仓或挂单中的合约。symbols 按活跃合约优先排序，每项包含 symbol 和 active。目录由网关周期性读取并缓存。`stale` 为 true 或 `pending` 为 true 时，Agent 仍可按用户提供的 symbol 查询，但应说明合约目录尚未完成更新。

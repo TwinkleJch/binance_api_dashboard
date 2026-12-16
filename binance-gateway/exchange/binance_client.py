@@ -96,6 +96,7 @@ class BinanceClient:
         self.ws_proxy = ws_proxy
         self.secret = secret.encode('ascii')
         self.offset_ms = 0
+        self.time_lock = threading.Lock()
         self.sessions = threading.local()
         self.rate_lock = threading.Lock()
         self.backoff_until = 0.0
@@ -103,15 +104,26 @@ class BinanceClient:
     def exchange_ms(self):
         return epoch_ms() + self.offset_ms
 
+    def sync_time(self):
+        # 定时校准与签名重试串行，避免较早的请求覆盖新结果。
+        with self.time_lock:
+            before = epoch_ms()
+            data = self._request('GET', '/fapi/v1/time')
+            after = epoch_ms()
+            server_time = data.get('serverTime') if isinstance(data, dict) else None
+            if type(server_time) is not int or server_time <= 0:
+                raise BinanceError('币安服务器时间无效。')
+            if not 0 <= after - before <= 1000:
+                raise BinanceError('币安校时往返延迟异常。')
+            self.offset_ms = server_time - (before + after) // 2
+
     def get(self, endpoint, **params):
         try:
             return self._request('GET', endpoint, params, signed=True)
         except BinanceError as error:
             if error.code != -1021:
                 raise
-        before = epoch_ms()
-        server_time = self._request('GET', '/fapi/v1/time')['serverTime']
-        self.offset_ms = int(server_time) - (before + epoch_ms()) // 2
+        self.sync_time()
         return self._request('GET', endpoint, params, signed=True)
 
     def start_stream(self):

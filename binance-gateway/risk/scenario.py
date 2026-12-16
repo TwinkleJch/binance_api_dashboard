@@ -157,6 +157,7 @@ def build_scenario_snapshot(live, risk_settings):
     return {
         'schema': 'binance-um-scenario/1',
         'asOf': as_of,
+        'exchangeOffsetMs': live.get('exchangeOffsetMs', 0),
         'account': totals,
         'assets': assets,
         'tiers': tiers,
@@ -367,6 +368,7 @@ def _evaluate(snapshot, settings, prices, additions, *, include_additions=True):
 def _scenario_metadata(snapshot):
     return {
         'snapshotAsOf': snapshot['asOf'],
+        'exchangeOffsetMs': snapshot.get('exchangeOffsetMs', 0),
         'marketAsOf': snapshot['marketAsOf'],
         'marketPrices': snapshot['marketPrices'],
         'quoteAsOf': snapshot['quoteAsOf'],
@@ -374,6 +376,7 @@ def _scenario_metadata(snapshot):
         'source': snapshot['source'],
         'valuationBasis': snapshot['valuationBasis'],
         'marketError': snapshot['marketError'],
+        'marketErrorKind': snapshot.get('marketErrorKind'),
         'settings': snapshot['riskSettings'],
     }
 
@@ -410,10 +413,14 @@ def _current_market_prices(snapshot, market_quotes, now_ms):
         stamp = tick.get('asOf')
         if isinstance(stamp, bool) or not isinstance(stamp, int) or stamp <= 0:
             raise ScenarioUnavailable(f'{symbol} 标记价时间无效。')
-        age = now_ms - stamp
-        if age < -QUOTE_MAX_LEAD_MS or age > QUOTE_MAX_AGE_MS:
-            raise ScenarioUnavailable(f'{symbol} 标记价过期或时间偏差过大。')
-        if stamp < account_as_of:
+        # 账户快照按本机时间记录，报价保留交易所原始时间戳。
+        local_stamp = stamp - snapshot.get('exchangeOffsetMs', 0)
+        age = now_ms - local_stamp
+        if age < -QUOTE_MAX_LEAD_MS:
+            raise ScenarioUnavailable(f'{symbol} 标记价时间领先校准时间 {-age} 毫秒。')
+        if age >= QUOTE_MAX_AGE_MS:
+            raise ScenarioUnavailable(f'{symbol} 标记价已过期，距今 {age} 毫秒。')
+        if local_stamp < account_as_of:
             raise ScenarioUnavailable(f'{symbol} 标记价早于账户样本。')
 
         try:
@@ -432,11 +439,15 @@ def _current_scenario(live, settings, market_quotes, now_ms):
 
     try:
         prices, quote_times = _current_market_prices(snapshot, market_quotes, now_ms)
-        result = _evaluate(snapshot, settings, prices, [])
-        if not result['complete']:
-            raise ScenarioUnavailable('最新标记价对应的风险档位无法完整估算。')
     except ScenarioUnavailable as error:
+        snapshot['marketErrorKind'] = 'quote'
         snapshot['marketError'] = str(error)
+        return snapshot, _evaluate(snapshot, settings, {}, [])
+
+    result = _evaluate(snapshot, settings, prices, [])
+    if not result['complete']:
+        snapshot['marketErrorKind'] = 'risk-tier'
+        snapshot['marketError'] = '最新标记价对应的风险档位无法完整估算。'
         return snapshot, _evaluate(snapshot, settings, {}, [])
 
     asset_changes = {}
