@@ -65,7 +65,8 @@ exit /b 1
 :check_python
 python -c "import sys, requests, websocket; sys.exit(sys.version_info < (3, 10))" >nul 2>&1 || exit /b 1
 if defined BINANCE_API_KEY if defined BINANCE_API_SECRET exit /b 0
-python -c "import win32cred" >nul 2>&1
+python -c "import win32cred" >nul 2>&1 && exit /b 0
+python -c "import sys; sys.path.insert(0, 'binance-gateway'); from dashboard_config import file_api_pair; sys.exit(file_api_pair() is None)" >nul 2>&1
 exit /b %errorlevel%
 
 :failed

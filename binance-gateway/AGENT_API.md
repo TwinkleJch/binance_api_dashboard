@@ -4,13 +4,13 @@
 
 本机网关为 Agent 提供与 Web 看板对应的账户、持仓风险、价格试算、模拟加仓、委托、成交统计和成交复盘接口。接口不会下单、撤单或修改币安账户。`PUT /v1/settings` 只保存看板与 Agent 共用的起始缓冲和入金线。带 `refresh=1` 的请求会触发网关向币安读取并更新本地缓存，仍然属于读操作。
 
-Agent 不需要接触币安 API Key 或 Secret。凭据由网关进程从本机环境变量或 Windows 凭据管理器读取，HTTP 响应不包含凭据。网关只监听回环地址，没有额外的 HTTP token 认证。
+Agent 不需要接触币安 API Key 或 Secret。网关按进程环境变量、项目根目录 `.env`、Windows 凭据管理器的顺序读取 API 凭据，HTTP 响应不包含凭据。网关只监听回环地址，没有额外的 HTTP token 认证。
 
 只做 Agent 查询时，启动网关即可，不需要启动 Web 服务。Agent 可用下列接口读取看板数据，并调用风险试算接口计算价格和模拟加仓的影响。
 
 ## 使用 MCP
 
-先运行 `binance-gateway/start_gateway.bat`，也可以进入 `binance-gateway` 运行 `python gateway.py`。升级后请重启占用 8766 的旧网关进程。启动器会复用已经在监听的服务。
+先运行 `binance-gateway/start_gateway.bat`，也可以进入 `binance-gateway` 运行 `python gateway.py`。升级后请重启占用 8766 的旧网关进程。根目录的 `start_all.bat` 会复用已经响应的服务。
 
 MCP 接入地址为 `http://127.0.0.1:8766/mcp`，传输类型选择 Streamable HTTP。在网关所在电脑的 Codex CLI 中执行以下命令，然后重新打开 Agent 会话，使其发现工具。
 
@@ -128,7 +128,7 @@ stream.state 的值包括 connecting、connected 和 reconnecting。snapshots.ac
 GET /v1/settings
 ~~~
 
-响应字段包括 `initialBuffer`、`fundingBuffer`、`saved`、`updatedAt` 和 `error`。设置保存在网关缓存目录的 `risk-settings.json` 中，默认路径为 `binance-gateway/data/risk-settings.json`。保存设置只写本机文件。升级后在原浏览器打开 Web 看板，若网关尚未保存设置，页面会迁移旧值。Agent 单独运行时可通过 `save_risk_settings` 主动填写这两项。
+响应字段包括 `initialBuffer`、`fundingBuffer`、`saved`、`updatedAt` 和 `error`。设置保存在网关缓存目录的 `risk-settings.json` 中，默认路径为 `binance-gateway/data/risk-settings.json`。同一缓存目录下的不同 API Key 共用这份设置。保存设置只写本机文件。升级后在原浏览器打开 Web 看板，若网关尚未保存设置，页面会迁移旧值。Agent 单独运行时可通过 `save_risk_settings` 主动填写这两项。
 
 ~~~http
 PUT /v1/settings

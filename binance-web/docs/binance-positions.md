@@ -1,6 +1,6 @@
 # 币安持仓查询
 
-在本目录运行 `python .\binance_positions.py` 即可查看当前持仓。默认查询 U 本位合约、币本位合约、现货和现货全仓杠杆。合约表列出每笔非零仓位的方向、数量、杠杆、标记价、未实现盈亏和参考强平价。工具直接调用 Binance.com 的只读 REST 接口。
+在 `binance-web/` 目录运行 `python .\binance_positions.py` 即可查看当前持仓。默认查询 U 本位合约、币本位合约、现货和现货全仓杠杆。合约表列出每笔非零仓位的方向、数量、杠杆、标记价、未实现盈亏和参考强平价。工具直接调用 Binance.com 的只读 REST 接口。
 
 ## 常用命令
 
@@ -33,7 +33,9 @@ if snapshot['errors']:
 
 ## 密钥配置
 
-本机当前 Windows 用户的凭据管理器保存了 `BinanceHoldings/ReadOnly`。在同一 Windows 用户下重新打开终端即可运行。要更换密钥，用 `python .\binance_positions.py --configure` 在终端依次输入 HMAC API Key 和 API Secret。Windows 凭据功能使用 `pywin32`，新环境可运行 `python -m pip install pywin32`。
+工具依次读取进程环境变量、项目根目录的 `.env` 和 Windows 凭据管理器。可将 [配置模板](../../.env.example) 复制到项目根目录并命名为 `.env`，以 UTF-8 明文填写 `BINANCE_API_KEY` 和 `BINANCE_API_SECRET`。两项必须来自同一来源。
+
+使用 Windows 凭据管理器时，凭据名称为 `BinanceHoldings/ReadOnly`。用 `python .\binance_positions.py --configure` 在终端依次输入 HMAC API Key 和 API Secret。Windows 凭据功能使用 `pywin32`，新环境可运行 `python -m pip install pywin32`。
 
 也可以在启动进程时同时提供 `BINANCE_API_KEY` 和 `BINANCE_API_SECRET`。环境变量优先于本地凭据，适用于 Windows、Linux 和 macOS。使用环境变量时，查询功能仅依赖 Python 标准库。
 

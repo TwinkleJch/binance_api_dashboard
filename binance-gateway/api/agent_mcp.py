@@ -5,8 +5,8 @@ import math
 import re
 from decimal import Decimal
 
-from history import PERIODS
-from trade_reports import BUCKETS, FILTER_FIELDS, SORT_FIELDS, STATISTICS_SORT_FIELDS, TradeQuery
+from records.history import PERIODS
+from trades.reports import BUCKETS, FILTER_FIELDS, SORT_FIELDS, STATISTICS_SORT_FIELDS, TradeQuery
 
 
 PROTOCOL_VERSION = '2025-11-25'

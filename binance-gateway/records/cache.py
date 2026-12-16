@@ -10,8 +10,8 @@ from copy import deepcopy
 from decimal import Decimal
 from pathlib import Path
 
-from trade_reports import (CommissionTotals, DecimalSum, decimal_compare, read_trade_page,
-                           read_trade_statistics)
+from trades.reports import (CommissionTotals, DecimalSum, decimal_compare, read_trade_page,
+                            read_trade_statistics)
 
 
 ORDER_GROUPS = ('ordinary', 'conditional')
@@ -333,10 +333,15 @@ class Cache(CacheReader):
             stamp = order['updateTime']
             with self.db:
                 merged = self._merge(order)
+                new_trade = False
                 if trade is not None:
+                    key = record_key(trade)
+                    new_trade = self.db.execute(
+                        'SELECT 1 FROM records WHERE kind=? AND symbol=? AND id=?', key,
+                    ).fetchone() is None
                     self._merge(trade)
                 if merged['updateTime'] != stamp:
-                    return
+                    return new_trade
                 current = self.open_orders.copy()
                 apply_order(current, merged)
                 previous = self.snapshot('open-orders')
@@ -345,6 +350,7 @@ class Cache(CacheReader):
             self.open_orders = current
             if self.order_changes is not None:
                 self.order_changes[record_key(merged)] = merged
+            return new_trade
 
     def read_open_orders(self, symbol):
         with self.lock:

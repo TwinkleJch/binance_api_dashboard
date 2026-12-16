@@ -13,9 +13,22 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from http.client import HTTPException
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+
+# 独立复制看板目录时仍可使用环境变量和 Windows 凭据。
+GATEWAY_DIR = Path(__file__).resolve().parents[1] / 'binance-gateway'
+if (GATEWAY_DIR / 'dashboard_config.py').is_file():
+    sys.path.insert(0, str(GATEWAY_DIR))
+    try:
+        from dashboard_config import ConfigError, file_api_pair
+    finally:
+        sys.path.pop(0)
+else:
+    file_api_pair = None
 
 
 VAULT_NAME = 'BinanceHoldings/ReadOnly'
@@ -70,6 +83,13 @@ def load_credentials():
     key, secret = os.getenv('BINANCE_API_KEY'), os.getenv('BINANCE_API_SECRET')
     if key is not None or secret is not None:
         return credentials(key or '', secret or '')
+    if file_api_pair is not None:
+        try:
+            pair = file_api_pair()
+        except ConfigError as error:
+            raise QueryError('credentials', str(error)) from None
+        if pair:
+            return credentials(*pair)
     vault, vault_error = windows_vault()
     try:
         saved = vault.CredRead(VAULT_NAME, vault.CRED_TYPE_GENERIC)

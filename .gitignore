@@ -17,3 +17,4 @@ binance-gateway/data/
 
 # Local outputs
 binance-web/binance_um_snapshot.json
+/tmp/

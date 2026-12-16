@@ -7,7 +7,7 @@ from decimal import Decimal
 
 import websocket
 
-from binance_client import BinanceError, epoch_ms
+from .binance_client import BinanceError, epoch_ms
 
 
 class MarkPrices:

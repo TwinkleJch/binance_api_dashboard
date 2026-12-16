@@ -1,8 +1,18 @@
 # 币安 U 本位本机网关
 
-网关进程常驻本机，维护币安用户数据流和持仓标记价流。脚本和应用通过 HTTP 读取快照与变更。将本目录复制到其他位置后也可单独运行。
+网关进程常驻本机，维护币安用户数据流和持仓标记价流。脚本和应用通过 HTTP 读取快照与变更。单独复制本目录运行时，网关从该目录的上一级读取 `.env`。
 
 供 Agent 调用的完整接口说明见 [AGENT_API.md](AGENT_API.md)。
+
+## 目录
+
+- `gateway.py` 解析启动参数并初始化网关，`dashboard_config.py` 读取本机配置。
+- `api/` 处理 HTTP 请求和 MCP 调用。
+- `core/` 协调账户采集、刷新和变更通知。
+- `exchange/` 连接币安 REST 和 WebSocket，订阅标记价。
+- `records/` 管理 SQLite 缓存和历史补查。
+- `trades/` 负责成交统计、复盘和邮件提醒。
+- `risk/` 负责风险设置、实时风险计算和价格试算。
 
 ## 启动
 
@@ -15,7 +25,18 @@ python gateway.py
 
 在 Windows 上也可以双击 `start_gateway.bat`。使用 `Ctrl+C` 停止前台进程。默认监听 `127.0.0.1:8766`，可用 `--port` 指定端口。
 
-网关优先使用环境变量 `BINANCE_API_KEY` 与 `BINANCE_API_SECRET`。也可以运行 `python gateway.py --configure`，将只读凭据保存到 Windows 凭据管理器。如果网关尚未单独配置，则读取凭据管理器里的 `BinanceHoldings/ReadOnly`。
+首次配置可将项目根目录的 [.env.example](../.env.example) 复制为 `.env`，用 UTF-8 明文填写。网关先查环境变量，再查这个文件。在同一来源成对填写 `BINANCE_API_KEY` 与 `BINANCE_API_SECRET`。也可以运行 `python gateway.py --configure`，将只读凭据保存到 Windows 凭据管理器。环境变量与文件均未配置时，网关依次尝试 Windows 凭据管理器中的网关专用凭据和 `BinanceHoldings/ReadOnly`。
+
+需要新成交邮件提醒时，在项目根目录的 `.env` 或启动网关的进程环境中设置 `BINANCE_TRADE_EMAIL_USER`、`BINANCE_TRADE_EMAIL_PASSWORD` 和 `BINANCE_TRADE_EMAIL_TO`。前两项填写 SMTP 发件邮箱和邮箱授权码，收件地址可用逗号分隔。默认 SMTP 地址为 `smtp.126.com:465`，其他邮箱可设置 `BINANCE_TRADE_EMAIL_HOST` 和 `BINANCE_TRADE_EMAIL_PORT`。只有三项必填值都已设置时才会启用提醒。Windows PowerShell 示例：
+
+```powershell
+$env:BINANCE_TRADE_EMAIL_USER = 'sender@126.com'
+$env:BINANCE_TRADE_EMAIL_PASSWORD = '邮箱授权码'
+$env:BINANCE_TRADE_EMAIL_TO = 'receiver@example.com'
+python .\gateway.py
+```
+
+发件邮箱和授权码须来自同一来源。两项都留空或收件地址为空时关闭提醒。修改配置后重启网关。只有私有流首次写入的新成交才会触发异步邮件，历史补查和重复推送会跳过。邮件包含合约、方向、数量、成交价、成交额、手续费、已实现盈亏、成交时间、订单号和成交编号。
 
 公开和私有 WebSocket 可以通过 `data/ws-proxy.txt` 指定 HTTP CONNECT 代理，文件中填一行代理 URL。环境变量 `BINANCE_WSS_PROXY` 可覆盖该设置。
 
@@ -48,7 +69,7 @@ Invoke-RestMethod "http://127.0.0.1:8766/v1/orders?symbol=BTCUSDT&period=3month"
 | `GET /v1/review?symbol=BTCUSDT` | 看板成交复盘的订单聚合标记和净持仓曲线 |
 | `POST /mcp` | MCP 工具发现和调用 |
 
-风险设置保存在 `data/risk-settings.json`，此文件与缓存数据库一样属于本机运行数据。单次试算和价格路径试算只影响计算结果，不会向币安提交订单。
+网关启动时从缓存目录读取明文 `risk-settings.json`，保存时用临时文件原子替换。默认路径为 `data/risk-settings.json`。风险设置和 `ws-proxy.txt` 按目录共用，SQLite 缓存按 API Key 的指纹区分。切换 API Key 后如需独立的设置，可用 `--cache-dir` 指定另一个目录。单次试算和价格路径试算只影响计算结果，不会向币安提交订单。
 
 成交页面从本机 SQLite 按页读取记录。网关通过币安收入历史发现近 3 个月的活动合约，再逐个调用必须带 `symbol` 的 U 本位成交历史接口。同步追补新增时段和缺口，补查尾部时回看约两分钟，用合约和成交 ID 去重。新的私有流成交会立即入库。委托省略 `symbol` 时汇总本机缓存，指定合约后按需补查该合约历史。成交历史查询最多使用七天窗口，单个时间段过满时会继续拆分，直到接口完整返回或状态标记为 `partial`。当前持仓、挂单和收入记录会登记活动合约，其他合约可手动查询。REST 成交和收入历史最多回溯约 3 个月。历史及统计接口支持 `period=7day`、`1month`、`3month`，默认 3 个月。
 

@@ -14,6 +14,8 @@ from urllib.request import getproxies, proxy_bypass
 import requests
 import websocket
 
+from dashboard_config import ConfigError, file_api_pair
+
 
 REST_URL = 'https://fapi.binance.com'
 STREAM_HOST = 'fstream.binance.com'
@@ -42,6 +44,12 @@ def load_credentials():
     secret = os.environ.get('BINANCE_API_SECRET')
     if key is not None or secret is not None:
         return validate_pair(key or '', secret or '')
+    try:
+        pair = file_api_pair()
+    except ConfigError as error:
+        raise BinanceError(str(error)) from None
+    if pair:
+        return validate_pair(*pair)
     try:
         import pywintypes
         import win32cred
