@@ -267,17 +267,33 @@ summary::-webkit-details-marker { display: none; } summary::after { content: '+'
 .review-legend .review-range { margin-left: auto; }
 .review-empty { padding: 16px 0; color: var(--muted); font-size: 13px; }
 .risk-settings input { min-height: 34px; min-width: 0; border: 1px solid #bdc7bc; border-radius: 4px; padding: 4px 8px; background: var(--white); color: var(--ink); font: inherit; }
-.cash-flow-editor { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 14px 0 10px; }
+.cash-flow-editor { display: grid; grid-template-columns: minmax(0,1.4fr) minmax(110px,.7fr) minmax(120px,.8fr) auto; align-items: end; gap: 10px; margin: 14px 0; }
 .cash-flow-editor label { min-width: 0; }
-.cash-flow-editor .action { align-self: end; min-height: 34px; }
-.cash-flow-summary { display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.cash-flow-editor .action { min-height: 38px; }
+.cash-flow-summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 6px; background: #f6f7f1; font-size: 13px; }
+.cash-flow-summary strong { font: 650 16px var(--mono); font-variant-numeric: tabular-nums; }
 .cash-flow-list { display: grid; gap: 0; max-height: min(34vh,280px); overflow: auto; border-top: 1px solid var(--line); }
 .cash-flow-row { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
 .cash-flow-row time { color: var(--muted); }
 .cash-flow-row strong { font: 600 12px var(--mono); }
 .cash-flow-positive { color: var(--green); } .cash-flow-negative { color: var(--red); }
 .cash-flow-empty { padding: 10px 0; color: var(--muted); font-size: 12px; }
-.risk-settings { width: min(420px, calc(100% - 32px)); padding: 22px; border: 1px solid var(--line); border-radius: 8px; background: var(--white); color: var(--ink); }
+.risk-settings { width: min(440px, calc(100% - 32px)); max-height: min(88vh, 720px); overflow: auto; padding: 24px; border: 1px solid var(--line); border-radius: 10px; background: var(--white); color: var(--ink); box-shadow: 0 16px 48px rgb(24 35 28 / .18); }
+.risk-records { width: min(560px, calc(100% - 32px)); }
+.risk-settings > form { gap: 12px; }
+.risk-settings > form > p { margin: 0; }
+.risk-settings .settings-caption { color: var(--muted); font-size: 12px; }
+.risk-records-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 16px; }
+.risk-records-heading p { margin-top: 4px; font-size: 12px; }
+.risk-records .cash-flow-list { max-height: min(36vh, 320px); }
+.risk-records .cash-flow-row { grid-template-columns: minmax(0,1fr) auto; gap: 12px; padding: 10px 2px; font-size: 13px; }
+.risk-records .cash-flow-row strong { font-size: 13px; }
+.cash-flow-editor label { display: grid; gap: 5px; color: var(--muted); font-size: 12px; }
+.cash-flow-editor input,.cash-flow-editor select { width: 100%; min-width: 0; min-height: 38px; border: 1px solid #bdc7bc; border-radius: 5px; padding: 6px 9px; background: var(--white); color: var(--ink); font: inherit; }
+.risk-records .records-error { min-height: 0; margin: 0; }
+.risk-records-actions { display: flex; justify-content: flex-end; margin-top: 14px; }
+.risk-settings-actions { padding-top: 12px; border-top: 1px solid var(--line); }
+@media (max-width: 540px) { .risk-settings { padding: 20px 17px; } .cash-flow-editor { grid-template-columns: 1fr 1fr; } .cash-flow-editor label:first-child,.cash-flow-editor #add-cash-flow { grid-column: 1 / -1; } }
 .risk-settings::backdrop { background: rgb(24 35 28 / .45); }
 .risk-settings h2 { margin: 0 0 8px; }
 .risk-settings form,.risk-settings label { display: grid; gap: 8px; }
@@ -392,28 +408,34 @@ summary::-webkit-details-marker { display: none; } summary::after { content: '+'
       <button class="action" id="feed-refresh" type="button" aria-label="手动刷新数据源"><span aria-hidden="true">↻</span>刷新</button>
     </div>
     <button class="action" id="import" type="button"><span aria-hidden="true">↥</span>载入快照</button><input type="file" id="file" accept=".json,application/json" hidden>
-    <button class="action" id="open-risk-settings" type="button">风险设置</button>
+    <button class="action" id="open-risk-settings" type="button">风控&出入金</button>
   </div>
 </div></header>
 <nav class="mode-nav wrap" aria-label="看板导航"><a id="scenario-link" href="http://127.0.0.1:8765/scenario" target="_blank" rel="noopener noreferrer" aria-current="page">价格试算</a><a id="live-link" href="http://127.0.0.1:8765/live" target="_blank" rel="noopener noreferrer">实时看板</a><a id="orders-link" href="http://127.0.0.1:8765/orders" target="_blank" rel="noopener noreferrer">委托单</a><a id="trades-link" href="http://127.0.0.1:8765/trades" target="_blank" rel="noopener noreferrer">成交明细</a><a id="review-link" href="http://127.0.0.1:8765/review" target="_blank" rel="noopener noreferrer">成交复盘</a></nav>
 <dialog class="risk-settings" id="risk-settings" aria-labelledby="risk-settings-title">
   <form id="risk-settings-form">
-    <h2 id="risk-settings-title">风险设置</h2>
-    <p>起始缓冲由出入金净额计算，用于线性强平进度。入金线用于设置剩余缓冲提醒阈值。</p>
+    <h2 id="risk-settings-title">风控&出入金</h2>
+    <p class="settings-caption">起始缓冲按出入金净额计算，用于线性强平进度。</p>
     <p class="sub" id="risk-settings-storage" role="status">读取设置中。</p>
-    <p>新增记录只保存到本机台账。</p>
     <div class="cash-flow-summary"><span>净出入金 / 起始缓冲</span><strong id="cash-flow-net">—</strong></div>
-    <div class="cash-flow-editor">
-      <label>时间<input id="cash-flow-time" type="datetime-local" required></label>
-      <label>类型<select id="cash-flow-direction"><option value="deposit">入金</option><option value="withdrawal">出金</option></select></label>
-      <label>金额（USD）<input id="cash-flow-amount" type="number" min="0.01" step="0.01" inputmode="decimal" required></label>
-      <button class="action" id="add-cash-flow" type="button">新增记录</button>
-    </div>
-    <div class="cash-flow-list" id="cash-flow-list" aria-label="出入金历史"></div>
     <label>入金线（USD）<input id="funding-buffer" type="number" min="0.01" step="0.01" inputmode="decimal" autocomplete="off"></label>
-    <p class="records-error" id="risk-settings-error" role="alert"></p>
-    <div class="risk-settings-actions"><button class="action" id="close-risk-settings" type="button">关闭</button><button class="action restore" id="save-risk-settings" type="submit">保存入金线</button></div>
+    <p class="settings-caption">剩余缓冲达到此金额时触发提醒。</p>
+    <p class="records-error" id="risk-settings-save-error" role="alert"></p>
+    <div class="risk-settings-actions"><button class="action" id="open-cash-flow-records" type="button">出入金记录 <span aria-hidden="true">↗</span></button><button class="action" id="close-risk-settings" type="button">关闭</button><button class="action restore" id="save-risk-settings" type="submit">保存设置</button></div>
   </form>
+</dialog>
+<dialog class="risk-settings risk-records" id="cash-flow-records" aria-labelledby="cash-flow-records-title">
+  <div class="risk-records-heading"><div><h2 id="cash-flow-records-title">出入金记录</h2><p>历史记录用于计算净出入金与起始缓冲。</p></div></div>
+  <div class="cash-flow-summary"><span>当前净出入金</span><strong id="cash-flow-net-records">—</strong></div>
+  <div class="cash-flow-editor">
+    <label>时间<input id="cash-flow-time" type="datetime-local" required></label>
+    <label>类型<select id="cash-flow-direction"><option value="deposit">入金</option><option value="withdrawal">出金</option></select></label>
+    <label>金额（USD）<input id="cash-flow-amount" type="number" min="0.01" step="0.01" inputmode="decimal" required></label>
+    <button class="action restore" id="add-cash-flow" type="button">新增记录</button>
+  </div>
+  <p class="records-error" id="risk-settings-error" role="alert"></p>
+  <div class="cash-flow-list" id="cash-flow-list" aria-label="出入金历史"></div>
+  <div class="risk-records-actions"><button class="action" id="close-cash-flow-records" type="button">返回风控设置</button></div>
 </dialog>
 <main class="wrap" id="simulator">
   <div class="intro"><h1>全仓保证金试算</h1><p>以当前持仓为基准，调整标记价或模拟加仓，查看盈亏、维持保证金和剩余缓冲。仅适用于启用联合保证金且所有非零持仓均为全仓的 U 本位账户。</p></div>
@@ -830,7 +852,9 @@ function validateRiskSettings(initialBuffer = null, fundingBuffer = null) {
 function renderCashFlows() {
   const entries = riskSettings.cashFlows || [];
   const net = riskSettings.netCashFlow;
-  byId('cash-flow-net').textContent = net === null || net === undefined ? '暂无记录' : money.format(net) + ' USD';
+  const netText = net === null || net === undefined ? '暂无记录' : money.format(net) + ' USD';
+  byId('cash-flow-net').textContent = netText;
+  byId('cash-flow-net-records').textContent = netText;
   const list = byId('cash-flow-list');
   list.replaceChildren();
   if (!entries.length) {
@@ -928,14 +952,24 @@ function localCashFlowSettings(entries, fundingBuffer) {
 
 byId('open-risk-settings').addEventListener('click', () => {
   byId('funding-buffer').value = riskSettings.fundingBuffer?.toFixed(2) ?? '';
+  byId('risk-settings-save-error').textContent = '';
+  byId('risk-settings').showModal();
+});
+byId('open-cash-flow-records').addEventListener('click', () => {
   const localNow = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0,16);
   byId('cash-flow-time').value = localNow;
   byId('cash-flow-amount').value = '';
   byId('risk-settings-error').textContent = '';
   renderCashFlows();
-  byId('risk-settings').showModal();
+  byId('cash-flow-records').showModal();
 });
+byId('close-cash-flow-records').addEventListener('click', () => byId('cash-flow-records').close());
 byId('close-risk-settings').addEventListener('click', () => byId('risk-settings').close());
+for (const dialog of [byId('risk-settings'), byId('cash-flow-records')]) {
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog) dialog.close();
+  });
+}
 byId('add-cash-flow').addEventListener('click', async () => {
   const error = byId('risk-settings-error');
   const amountInput = byId('cash-flow-amount');
@@ -980,7 +1014,7 @@ byId('risk-settings-form').addEventListener('submit', async event => {
   try {
     validateRiskSettings(riskSettings.initialBuffer, fundingBuffer);
   } catch (failure) {
-    byId('risk-settings-error').textContent = failure.message;
+    byId('risk-settings-save-error').textContent = failure.message;
     return;
   }
   const saveButton = byId('save-risk-settings');
@@ -1000,7 +1034,7 @@ byId('risk-settings-form').addEventListener('submit', async event => {
       throw new Error('本机网关未连接，无法保存共享设置。');
     }
   } catch (failure) {
-    byId('risk-settings-error').textContent = failure.message || '入金线保存失败。';
+    byId('risk-settings-save-error').textContent = failure.message || '入金线保存失败。';
     saveButton.disabled = false;
     return;
   }
