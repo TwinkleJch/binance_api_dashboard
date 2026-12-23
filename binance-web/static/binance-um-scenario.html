@@ -267,6 +267,16 @@ summary::-webkit-details-marker { display: none; } summary::after { content: '+'
 .review-legend .review-range { margin-left: auto; }
 .review-empty { padding: 16px 0; color: var(--muted); font-size: 13px; }
 .risk-settings input { min-height: 34px; min-width: 0; border: 1px solid #bdc7bc; border-radius: 4px; padding: 4px 8px; background: var(--white); color: var(--ink); font: inherit; }
+.cash-flow-editor { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 14px 0 10px; }
+.cash-flow-editor label { min-width: 0; }
+.cash-flow-editor .action { align-self: end; min-height: 34px; }
+.cash-flow-summary { display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.cash-flow-list { display: grid; gap: 0; max-height: min(34vh,280px); overflow: auto; border-top: 1px solid var(--line); }
+.cash-flow-row { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.cash-flow-row time { color: var(--muted); }
+.cash-flow-row strong { font: 600 12px var(--mono); }
+.cash-flow-positive { color: var(--green); } .cash-flow-negative { color: var(--red); }
+.cash-flow-empty { padding: 10px 0; color: var(--muted); font-size: 12px; }
 .risk-settings { width: min(420px, calc(100% - 32px)); padding: 22px; border: 1px solid var(--line); border-radius: 8px; background: var(--white); color: var(--ink); }
 .risk-settings::backdrop { background: rgb(24 35 28 / .45); }
 .risk-settings h2 { margin: 0 0 8px; }
@@ -389,12 +399,20 @@ summary::-webkit-details-marker { display: none; } summary::after { content: '+'
 <dialog class="risk-settings" id="risk-settings" aria-labelledby="risk-settings-title">
   <form id="risk-settings-form">
     <h2 id="risk-settings-title">风险设置</h2>
-    <p>起始缓冲用于计算线性强平进度。剩余缓冲降到入金线时，页面会提示。留空可关闭对应指标。</p>
+    <p>起始缓冲由出入金净额计算，用于线性强平进度。入金线用于设置剩余缓冲提醒阈值。</p>
     <p class="sub" id="risk-settings-storage" role="status">读取设置中。</p>
-    <label>起始缓冲（USD）<input id="initial-buffer" type="number" min="0.01" step="0.01" inputmode="decimal" autocomplete="off"></label>
+    <p>新增记录只保存到本机台账。</p>
+    <div class="cash-flow-summary"><span>净出入金 / 起始缓冲</span><strong id="cash-flow-net">—</strong></div>
+    <div class="cash-flow-editor">
+      <label>时间<input id="cash-flow-time" type="datetime-local" required></label>
+      <label>类型<select id="cash-flow-direction"><option value="deposit">入金</option><option value="withdrawal">出金</option></select></label>
+      <label>金额（USD）<input id="cash-flow-amount" type="number" min="0.01" step="0.01" inputmode="decimal" required></label>
+      <button class="action" id="add-cash-flow" type="button">新增记录</button>
+    </div>
+    <div class="cash-flow-list" id="cash-flow-list" aria-label="出入金历史"></div>
     <label>入金线（USD）<input id="funding-buffer" type="number" min="0.01" step="0.01" inputmode="decimal" autocomplete="off"></label>
     <p class="records-error" id="risk-settings-error" role="alert"></p>
-    <div class="risk-settings-actions"><button class="action" id="close-risk-settings" type="button">取消</button><button class="action restore" id="save-risk-settings" type="submit">保存</button></div>
+    <div class="risk-settings-actions"><button class="action" id="close-risk-settings" type="button">关闭</button><button class="action restore" id="save-risk-settings" type="submit">保存入金线</button></div>
   </form>
 </dialog>
 <main class="wrap" id="simulator">
@@ -779,17 +797,23 @@ let activeView = 'scenario';
 function readLocalRiskSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem(riskSettingsKey));
-    return validateRiskSettings(saved?.initialBuffer, saved?.fundingBuffer);
+    return {...validateRiskSettings(saved?.initialBuffer, saved?.fundingBuffer),
+      cashFlows:Array.isArray(saved?.cashFlows) ? saved.cashFlows : [],
+      netCashFlow:saved?.netCashFlow == null ? null : Number(saved.netCashFlow)};
   } catch {
-    return {initialBuffer:null, fundingBuffer:null};
+    return {initialBuffer:null, fundingBuffer:null, cashFlows:[]};
   }
 }
 
 function parseGatewayRiskSettings(saved) {
-  return validateRiskSettings(
+  const cashFlows = Array.isArray(saved?.cashFlows) ? saved.cashFlows : [];
+  const net = saved?.netCashFlow == null
+    ? cashFlows.reduce((total, entry) => total + (entry.direction === 'deposit' ? 1 : -1) * Number(entry.amount), 0)
+    : Number(saved.netCashFlow);
+  return {...validateRiskSettings(
     saved?.initialBuffer == null ? null : Number(saved.initialBuffer),
     saved?.fundingBuffer == null ? null : Number(saved.fundingBuffer)
-  );
+  ), cashFlows, netCashFlow:cashFlows.length ? Number(net.toFixed(2)) : null};
 }
 
 function validateRiskSettings(initialBuffer = null, fundingBuffer = null) {
@@ -800,10 +824,37 @@ function validateRiskSettings(initialBuffer = null, fundingBuffer = null) {
       throw new Error('请输入大于零的美元金额，最多两位小数。');
     }
   }
-  if (initialBuffer !== null && fundingBuffer !== null && fundingBuffer >= initialBuffer) {
-    throw new Error('入金线必须低于起始缓冲。');
-  }
   return {initialBuffer, fundingBuffer};
+}
+
+function renderCashFlows() {
+  const entries = riskSettings.cashFlows || [];
+  const net = riskSettings.netCashFlow;
+  byId('cash-flow-net').textContent = net === null || net === undefined ? '暂无记录' : money.format(net) + ' USD';
+  const list = byId('cash-flow-list');
+  list.replaceChildren();
+  if (!entries.length) {
+    const empty = document.createElement('p');
+    empty.className = 'cash-flow-empty';
+    empty.textContent = '暂无出入金记录。';
+    list.append(empty);
+    return;
+  }
+  for (const entry of entries) {
+    const row = document.createElement('div');
+    row.className = 'cash-flow-row';
+    const detail = document.createElement('div');
+    const time = document.createElement('time');
+    time.textContent = String(entry.occurredAt).replace('T', ' ');
+    const type = document.createElement('span');
+    type.textContent = ' · ' + (entry.direction === 'deposit' ? '入金' : '出金');
+    detail.append(time, type);
+    const amount = document.createElement('strong');
+    amount.className = entry.direction === 'deposit' ? 'cash-flow-positive' : 'cash-flow-negative';
+    amount.textContent = (entry.direction === 'deposit' ? '+' : '−') + money.format(Number(entry.amount));
+    row.append(detail, amount);
+    list.append(row);
+  }
 }
 
 function riskFundingProgress() {
@@ -826,6 +877,8 @@ function renderRiskSettings() {
           : '离线快照设置保存在当前浏览器。';
   }
   if (saveButton) saveButton.disabled = riskSettingsMode === 'loading' || riskSettingsMode === 'unavailable';
+  byId('add-cash-flow').disabled = riskSettingsMode === 'loading' || riskSettingsMode === 'unavailable';
+  renderCashFlows();
   document.documentElement.style.setProperty('--funding-progress', (progress ?? 0) + '%');
   for (const mark of document.querySelectorAll('.funding-mark')) {
     mark.hidden = progress === null;
@@ -868,21 +921,66 @@ async function loadRiskSettings() {
   }
 }
 
+function localCashFlowSettings(entries, fundingBuffer) {
+  const net = entries.reduce((total, entry) => total + (entry.direction === 'deposit' ? 1 : -1) * Number(entry.amount), 0);
+  return {initialBuffer:net > 0 ? Number(net.toFixed(2)) : null, fundingBuffer, cashFlows:entries, netCashFlow:Number(net.toFixed(2))};
+}
+
 byId('open-risk-settings').addEventListener('click', () => {
-  byId('initial-buffer').value = riskSettings.initialBuffer?.toFixed(2) ?? '';
   byId('funding-buffer').value = riskSettings.fundingBuffer?.toFixed(2) ?? '';
+  const localNow = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0,16);
+  byId('cash-flow-time').value = localNow;
+  byId('cash-flow-amount').value = '';
   byId('risk-settings-error').textContent = '';
+  renderCashFlows();
   byId('risk-settings').showModal();
 });
 byId('close-risk-settings').addEventListener('click', () => byId('risk-settings').close());
+byId('add-cash-flow').addEventListener('click', async () => {
+  const error = byId('risk-settings-error');
+  const amountInput = byId('cash-flow-amount');
+  const occurredAt = byId('cash-flow-time').value;
+  const amount = amountInput.valueAsNumber;
+  const cents = Math.round(amount * 100);
+  if (!occurredAt || !Number.isSafeInteger(cents) || cents <= 0 || cents / 100 !== amount) {
+    error.textContent = '请填写有效时间和大于零的金额，最多两位小数。';
+    return;
+  }
+  const entry = {id:Date.now().toString(36) + '-' + Math.random().toString(36).slice(2),
+    occurredAt, direction:byId('cash-flow-direction').value, amount:(cents / 100).toFixed(2)};
+  const entries = [...(riskSettings.cashFlows || []), entry];
+  const addButton = byId('add-cash-flow');
+  addButton.disabled = true;
+  error.textContent = '';
+  try {
+    if (riskSettingsMode === 'gateway') {
+      const saved = await requestRecords('/api/funding-history', 'settings', undefined, {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(entry)
+      });
+      acceptGatewayRiskSettings(saved);
+    } else if (riskSettingsMode === 'local') {
+      riskSettings = localCashFlowSettings(entries, riskSettings.fundingBuffer);
+      localStorage.setItem(riskSettingsKey, JSON.stringify(riskSettings));
+      renderRiskSettings();
+    } else {
+      throw new Error('本机网关未连接，无法保存出入金记录。');
+    }
+    amountInput.value = '';
+  } catch (failure) {
+    error.textContent = failure.message || '记录保存失败。';
+  } finally {
+    addButton.disabled = false;
+  }
+});
 byId('risk-settings-form').addEventListener('submit', async event => {
   event.preventDefault();
-  const amount = id => byId(id).value === '' ? null : byId(id).valueAsNumber;
-  let settings;
+  const value = byId('funding-buffer').value;
+  const fundingBuffer = value === '' ? null : byId('funding-buffer').valueAsNumber;
   try {
-    settings = validateRiskSettings(amount('initial-buffer'), amount('funding-buffer'));
-  } catch (error) {
-    byId('risk-settings-error').textContent = error.message;
+    validateRiskSettings(riskSettings.initialBuffer, fundingBuffer);
+  } catch (failure) {
+    byId('risk-settings-error').textContent = failure.message;
     return;
   }
   const saveButton = byId('save-risk-settings');
@@ -890,24 +988,23 @@ byId('risk-settings-form').addEventListener('submit', async event => {
   try {
     if (riskSettingsMode === 'gateway') {
       const saved = await requestRecords('/api/settings', 'settings', undefined, {
-        method:'PUT',
-        headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(settings)
+        method:'PUT', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({fundingBuffer})
       });
       acceptGatewayRiskSettings(saved);
     } else if (riskSettingsMode === 'local') {
-      localStorage.setItem(riskSettingsKey, JSON.stringify(settings));
-      riskSettings = settings;
+      riskSettings = {...riskSettings, fundingBuffer};
+      localStorage.setItem(riskSettingsKey, JSON.stringify(riskSettings));
+      renderRiskSettings();
     } else {
       throw new Error('本机网关未连接，无法保存共享设置。');
     }
-  } catch (error) {
-    byId('risk-settings-error').textContent = error.message || '设置保存失败。';
+  } catch (failure) {
+    byId('risk-settings-error').textContent = failure.message || '入金线保存失败。';
     saveButton.disabled = false;
     return;
   }
   byId('risk-settings').close();
-  renderRiskSettings();
 });
 window.addEventListener('storage', event => {
   if (riskSettingsMode === 'local' && (event.key === riskSettingsKey || event.key === null)) {

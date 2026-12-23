@@ -64,6 +64,31 @@ class GatewayRecords:
         finally:
             connection.close()
 
+    def _post(self, endpoint, payload, *, timeout=1.5):
+        connection = HTTPConnection(HOST, GATEWAY_PORT, timeout=timeout)
+        body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode('utf-8')
+        try:
+            connection.request(
+                'POST', endpoint, body=body,
+                headers={'Content-Type': 'application/json; charset=utf-8'},
+            )
+            response = connection.getresponse()
+            result = json.load(response)
+            if not isinstance(result, dict):
+                raise ValueError('gateway response')
+            self.seen = True
+            if response.status in (200, 400):
+                return response.status, result
+            return 503, {'error': result.get('error') or '本机出入金记录暂时无法保存。'}
+        except ConnectionRefusedError:
+            if not self.seen:
+                return None
+            return 503, {'error': '本机网关已断开。'}
+        except (OSError, HTTPException, ValueError):
+            return 503, {'error': '本机网关暂时无法保存出入金记录。'}
+        finally:
+            connection.close()
+
     def read_symbols(self):
         result = self._get('/v1/symbols')
         if result is not None and result[0] == 404:
@@ -119,6 +144,9 @@ class GatewayRecords:
 
     def read_settings(self):
         return self._get('/v1/settings')
+
+    def add_cash_flow(self, payload):
+        return self._post('/v1/funding-history', payload)
 
     def write_settings(self, payload, *, if_unsaved=False):
         endpoint = '/v1/settings?if_unsaved=1' if if_unsaved else '/v1/settings'

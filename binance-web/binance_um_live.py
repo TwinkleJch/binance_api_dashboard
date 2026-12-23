@@ -137,6 +137,36 @@ class DashboardHandler(BaseHTTPRequestHandler):
         body = json.dumps(data, ensure_ascii=False, allow_nan=False).encode('utf-8')
         return self.reply(status, 'application/json; charset=utf-8', body)
 
+    def do_POST(self):
+        path = urlsplit(self.path).path
+        if path != '/api/funding-history':
+            return self.reply(404, 'text/plain', b'Not found')
+        if (self.headers.get('Host') != f'{HOST}:{self.server.server_port}' or
+                self.headers.get('X-UM-View') != 'settings' or
+                self.headers.get('Sec-Fetch-Site') not in (None, 'same-origin') or
+                self.headers.get('Origin') not in (
+                    None, f'http://{HOST}:{self.server.server_port}',
+                )):
+            return self.reply(403, 'text/plain', b'Forbidden')
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if length <= 0 or length > 65_536:
+                raise ValueError
+            payload = json.loads(self.rfile.read(length).decode('utf-8'))
+        except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+            return self.reply(400, 'application/json; charset=utf-8',
+                              '{"error":"请求体不是有效的出入金记录。"}'.encode('utf-8'))
+        if not isinstance(payload, dict):
+            return self.reply(400, 'application/json; charset=utf-8',
+                              '{"error":"出入金记录必须是 JSON 对象。"}'.encode('utf-8'))
+        result = self.server.feed.gateway.add_cash_flow(payload)
+        if result is None:
+            return self.reply(503, 'application/json; charset=utf-8',
+                              '{"error":"本机网关尚未启动。"}'.encode('utf-8'))
+        status, data = result
+        body = json.dumps(data, ensure_ascii=False, allow_nan=False).encode('utf-8')
+        return self.reply(status, 'application/json; charset=utf-8', body)
+
     def log_message(self, *_):
         pass
 

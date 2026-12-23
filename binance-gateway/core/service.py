@@ -479,6 +479,16 @@ class Gateway:
         self.updates.publish('settings')
         return 200, settings
 
+    def add_cash_flow(self, payload):
+        try:
+            settings = self.risk_settings.add_cash_flow(payload, epoch_ms())
+        except ValueError as error:
+            return 400, {'error': str(error)}
+        except OSError:
+            return 503, {'error': '本机出入金记录无法写入。'}
+        self.updates.publish('settings')
+        return 200, settings
+
     def read_scenario(self, force=False, *, wait=False):
         status, live = self._read_live_inputs(force, wait=wait)
         if status != 200:

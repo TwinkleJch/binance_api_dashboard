@@ -150,6 +150,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             return self.reply(status, response, {'MCP-Protocol-Version': version})
+        if path == '/v1/funding-history':
+            payload, error = self.read_json_body()
+            if error:
+                return self.reply(400, {'error': error})
+            return self.reply(*self.server.gateway.add_cash_flow(payload))
         if path not in ('/v1/scenario/calculate', '/v1/scenario/path'):
             return self.reply(404, {'error': '接口不存在。'})
         payload, error = self.read_json_body()

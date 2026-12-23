@@ -2,7 +2,7 @@
 
 ## 用途与边界
 
-本机网关为 Agent 提供与 Web 看板对应的账户、持仓风险、价格试算、模拟加仓、委托、成交统计和成交复盘接口。接口不会下单、撤单或修改币安账户。`PUT /v1/settings` 只保存看板与 Agent 共用的起始缓冲和入金线。带 `refresh=1` 的请求会触发网关向币安读取并更新本地缓存，仍然属于读操作。
+本机网关为 Agent 提供与 Web 看板对应的账户、持仓风险、价格试算、模拟加仓、委托、成交统计和成交复盘接口。接口不会下单、撤单或修改币安账户。`PUT /v1/settings` 保存看板与 Agent 共用的风险设置和本机出入金台账，不会向币安转账或提现。带 `refresh=1` 的请求会触发网关向币安读取并更新本地缓存，仍然属于读操作。
 
 Agent 不需要接触币安 API Key 或 Secret。网关按进程环境变量、项目根目录 `.env`、Windows 凭据管理器的顺序读取 API 凭据，HTTP 响应不包含凭据。网关只监听回环地址，没有额外的 HTTP token 认证。
 
@@ -66,7 +66,8 @@ MCP 通过 `initialize` 协商版本，并用 `tools/list` 发现工具。客户
 | GET /v1/live | 同一校准时间的账户、持仓和风险估算输入 | refresh、wait |
 | GET /v1/symbols | 当前可交易合约目录和有持仓或挂单的合约 | 无 |
 | GET /v1/settings | 看板与 Agent 共用的风险设置 | 无 |
-| PUT /v1/settings | 保存起始缓冲和入金线 | JSON 请求体 |
+| PUT /v1/settings | 保存本机出入金记录和入金线 | JSON 请求体 |
+| POST /v1/funding-history | 新增本机出入金记录并重算起始缓冲 | JSON 请求体 |
 | GET /v1/scenario | 可用于看板风险试算的账户快照 | refresh、wait |
 | POST /v1/scenario/calculate | 单个价格与模拟加仓试算 | JSON 请求体 |
 | POST /v1/scenario/path | 多个价格点与逐级加仓试算 | JSON 请求体 |
@@ -124,19 +125,19 @@ stream.state 的值包括 connecting、connected 和 reconnecting。snapshots.ac
 
 ### /v1/settings
 
-读取和保存看板共用的风险设置。金额单位为 USD，返回金额固定两位小数。可只提交需要修改的字段，传 `null` 清空对应设置。
+读取和保存看板共用的风险设置与本机出入金台账。金额单位为 USD，金额固定两位小数。可只提交需要修改的字段，传 `null` 清空入金线。提交 `cashFlows` 会替换本机台账，并按入金减出金重算 `initialBuffer`。
 
 ~~~http
 GET /v1/settings
 ~~~
 
-响应字段包括 `initialBuffer`、`fundingBuffer`、`saved`、`updatedAt` 和 `error`。设置保存在网关缓存目录的 `risk-settings.json` 中，默认路径为 `binance-gateway/data/risk-settings.json`。同一缓存目录下的不同 API Key 共用这份设置。保存设置只写本机文件。升级后在原浏览器打开 Web 看板，若网关尚未保存设置，页面会迁移旧值。Agent 单独运行时可通过 `save_risk_settings` 主动填写这两项。
+响应字段包括 `initialBuffer`、`fundingBuffer`、`cashFlows`、`netCashFlow`、`saved`、`updatedAt` 和 `error`。`cashFlows` 中每项含 `id`、`occurredAt`、`direction`（`deposit` 或 `withdrawal`）和 `amount`。`occurredAt` 使用本机时间，格式为 `YYYY-MM-DDTHH:mm`。设置保存在网关缓存目录的 `risk-settings.json` 中，默认路径为 `binance-gateway/data/risk-settings.json`。同一缓存目录下的不同 API Key 共用这份设置。保存设置只写本机文件。旧设置文件仍可读取，未提供 `cashFlows` 时保留原来的手动起始缓冲。
 
 ~~~http
 PUT /v1/settings
 Content-Type: application/json
 
-{"initialBuffer":"10000.00","fundingBuffer":"2500.00"}
+{"cashFlows":[{"id":"local-1","occurredAt":"2026-12-18T23:49","direction":"deposit","amount":"2500.00"}],"fundingBuffer":"4500.00"}
 ~~~
 
 ### /v1/scenario 与风险试算
